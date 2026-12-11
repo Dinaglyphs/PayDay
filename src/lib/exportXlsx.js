@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx'
+import { cycleSummary } from './money'
 
 function buildCycleWorkbook(cycle, currencySymbol = '£') {
   const bills = [...(cycle.bills || [])].sort((a, b) => {
@@ -6,17 +7,17 @@ function buildCycleWorkbook(cycle, currencySymbol = '£') {
     return order.indexOf(a.status) - order.indexOf(b.status)
   })
 
-  const billsConfirmedOut = bills.filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const pendingTotal      = bills.filter(b => b.status === 'pending').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const skippedTotal      = bills.filter(b => b.status === 'skipped').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-
   const payments  = cycle.debtPayments  || []
   const snapshots = cycle.debtSnapshots || []
 
-  const debtPaid     = payments.reduce((s, p) => s + (parseFloat(p.amountPaid) || 0), 0)
-  const confirmedOut = billsConfirmedOut + debtPaid
-  const remaining    = (cycle.totalIncome || 0) - confirmedOut - pendingTotal
-  const unallocated  = remaining - skippedTotal
+  const summary           = cycleSummary(cycle)
+  const billsConfirmedOut = summary.billsSorted
+  const pendingTotal      = summary.pending
+  const skippedTotal      = summary.skipped
+  const debtPaid          = summary.debtPaid
+  const confirmedOut      = summary.confirmedOut
+  const remaining         = summary.remaining
+  const unallocated       = summary.unallocated
 
   const cap = str => str.charAt(0).toUpperCase() + str.slice(1)
 

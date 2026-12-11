@@ -1,4 +1,5 @@
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
+import { cycleSummary } from './money'
 
 export async function exportPdf(cycle, currencySymbol = '£') {
   const pdfDoc = await PDFDocument.create()
@@ -57,9 +58,10 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   y = height - headerH - 22
 
   // Income summary cards
-  const confirmedOut = (cycle.bills || []).filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const pendingTotal = (cycle.bills || []).filter(b => b.status === 'pending').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const remaining    = (cycle.totalIncome || 0) - confirmedOut - pendingTotal
+  const summary      = cycleSummary(cycle)
+  const confirmedOut = summary.confirmedOut   // sorted bills + debt payments
+  const pendingTotal = summary.pending
+  const remaining    = summary.remaining
 
   const cards = [
     { label: 'Total income',  value: fmt(cycle.totalIncome), color: textPrimary },
@@ -113,10 +115,10 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   drawRect(margin, y - 8, colWidth, 22, bgHeader)
   drawRect(margin, y + 14, colWidth, 1, patriarch)
   drawRect(margin, y - 8, colWidth, 1, patriarch)
-  const sortedT  = sortedBills.filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const pendingT = sortedBills.filter(b => b.status === 'pending').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const skippedT = sortedBills.filter(b => b.status === 'skipped').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const unalloc  = remaining - skippedT
+  const sortedT  = summary.billsSorted
+  const pendingT = summary.pending
+  const skippedT = summary.skipped
+  const unalloc  = summary.unallocated
   drawText(`Sorted: ${fmt(sortedT)}`,      margin + 8,   y, 8, fontBold, sortedGreen)
   drawText(`Pending: ${fmt(pendingT)}`,    margin + 120, y, 8, fontBold, pendingAmber)
   drawText(`Skipped: ${fmt(skippedT)}`,    margin + 240, y, 8, fontBold, skippedRed)

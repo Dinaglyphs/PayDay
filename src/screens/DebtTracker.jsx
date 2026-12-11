@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 import { useCurrency } from '../context/CurrencyContext'
+import { debtPaidFromHistory, currentDebtBalance, toPence, fromPence } from '../lib/money'
 
 const DEBT_TYPES = ['Credit card', 'Loan', 'Personal']
 
@@ -40,31 +41,18 @@ export default function DebtTracker({ data, persist }) {
   // Compute "total paid" for a debt from actual cycle payment history,
   // not from (original − current) which would treat manual edits as payments.
   function paidFromHistory(debtId) {
-    let sum = 0
-    for (const cycle of closedCycles) {
-      for (const p of (cycle.debtPayments || [])) {
-        if (p.debtId === debtId) sum += parseFloat(p.amountPaid) || 0
-      }
-    }
-    for (const p of (activeSession?.debtPayments || [])) {
-      if (p.debtId === debtId) sum += parseFloat(p.amountPaid) || 0
-    }
-    return sum
+    return debtPaidFromHistory(debtId, closedCycles, activeSession)
   }
 
   // Current balance = whatever the user has in settings (startingBalance),
   // EXCEPT when payments through cycles exceed the original balance — in that
   // case the debt is considered cleared and current goes to 0.
   function currentBalanceOf(debt) {
-    const settings = parseFloat(debt.startingBalance) || 0
-    const original = parseFloat(debt.originalBalance ?? debt.startingBalance) || 0
-    const paid = paidFromHistory(debt.id)
-    if (paid > original) return 0
-    return settings
+    return currentDebtBalance(debt, paidFromHistory(debt.id))
   }
 
-  const totalOutstanding = debts.reduce((s, d) => s + currentBalanceOf(d), 0)
-  const totalPaid = debts.reduce((s, d) => s + paidFromHistory(d.id), 0)
+  const totalOutstanding = fromPence(debts.reduce((s, d) => s + toPence(currentBalanceOf(d)), 0))
+  const totalPaid = fromPence(debts.reduce((s, d) => s + toPence(paidFromHistory(d.id)), 0))
 
   function updateDebt(id, field, value) {
     const updated = { ...template, debts: template.debts.map(d => d.id === id ? { ...d, [field]: value } : d) }
