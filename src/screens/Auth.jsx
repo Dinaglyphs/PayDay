@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { supabase, linkFailed } from '../lib/supabase'
+import Captcha, { SITE_KEY } from '../Captcha'
 
 const COPY = {
   signin: { title: 'Sign in', button: 'Sign in' },
@@ -8,6 +9,7 @@ const COPY = {
 }
 const plain = msg => /failed to fetch|network/i.test(msg) ? "Can't reach the server. Check your connection and try again in a minute."
   : /invalid login/i.test(msg) ? "That email and password don't match an account."
+    : /captcha/i.test(msg) ? "We couldn't check that you're a person. Reload the page, or turn off any ad blocker for PayDay, and try again."
     : /already registered/i.test(msg) ? 'That email already has an account. Sign in, or use Forgot password.'
       : /rate limit/i.test(msg) ? 'Too many tries just now. Wait an hour, then try again.' : msg
 
@@ -17,20 +19,24 @@ export default function Auth({ onPrivacy }) {
   const [password, setPassword] = useState('')
   const [state, setState] = useState('idle')   // idle | busy | done
   const [error, setError] = useState(linkFailed ? 'That link has expired or was already used. Ask for a new one with Forgot password.' : null)
+  const [check, setCheck] = useState({})     // the human check: {} waiting, { token }, or { failed }
+  const [round, setRound] = useState(0)
+  const checking = Boolean(SITE_KEY) && !check.token && !check.failed
   const copy = COPY[mode]
   const switchTo = m => { setMode(m); setState('idle'); setError(null) }
 
   async function submit(e) {
     e.preventDefault()
     setState('busy'); setError(null)
-    const redirect = window.location.origin
+    const redirect = window.location.origin, captchaToken = check.token
     try {
-      const { error } = mode === 'forgot' ? await supabase.auth.resetPasswordForEmail(email, { redirectTo: redirect })
-        : mode === 'signup' ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: redirect } })
-          : await supabase.auth.signInWithPassword({ email, password })
+      const { error } = mode === 'forgot' ? await supabase.auth.resetPasswordForEmail(email, { redirectTo: redirect, captchaToken })
+        : mode === 'signup' ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: redirect, captchaToken } })
+          : await supabase.auth.signInWithPassword({ email, password, options: { captchaToken } })
       if (error) throw error
       setState(mode === 'signin' ? 'idle' : 'done')
     } catch (err) { setError(plain(err.message || 'Something went wrong. Try again.')); setState('idle') }
+    setRound(r => r + 1)   // a check can only be used once
   }
 
   return (
@@ -44,7 +50,8 @@ export default function Auth({ onPrivacy }) {
           <label className="stack s8 small mid">Email<input className="txt" type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
           {mode !== 'forgot' && <label className="stack s8 small mid">Password<input className="txt" type="password" required minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} />{mode === 'signup' && <span className="mute tiny">At least 8 characters. Check your email is spelled right, as it's the only way back in if you forget this.</span>}</label>}
           {error && <p className="bad small" role="alert">{error}</p>}
-          <button className="pri" disabled={state === 'busy'}>{state === 'busy' ? 'One moment' : copy.button}</button>
+          {SITE_KEY && <Captcha round={round} onChange={setCheck} />}
+          <button className="pri" disabled={state === 'busy' || checking}>{state === 'busy' ? 'One moment' : checking ? "Checking you're a person" : copy.button}</button>
         </form>
       )}
       <div className="line" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
