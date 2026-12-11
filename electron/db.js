@@ -8,14 +8,14 @@ let db
 
 function getDbPath(app) {
   if (app.isPackaged) {
-    return path.join(path.dirname(app.getPath('exe')), 'payday.db')
+    return path.join(app.getPath('userData'), 'payday.db')
   }
   return path.join(__dirname, '..', 'payday.db')
 }
 
 function getJsonPath(app) {
   if (app.isPackaged) {
-    return path.join(path.dirname(app.getPath('exe')), 'payday-data.json')
+    return path.join(app.getPath('userData'), 'payday-data.json')
   }
   return path.join(__dirname, '..', 'payday-data.json')
 }
@@ -41,7 +41,15 @@ async function init(app) {
   }
 
   createSchema()
+  runMigrations()
   migrateFromJson(app)
+}
+
+function runMigrations() {
+  // Add original_balance to template_debts (preserves debt original balance across restarts)
+  try { db.exec('ALTER TABLE template_debts ADD COLUMN original_balance REAL') } catch (e) { /* column exists */ }
+  // Add template_id to cycle_bills (track which template bill a cycle bill came from)
+  try { db.exec('ALTER TABLE cycle_bills ADD COLUMN template_id TEXT') } catch (e) { /* column exists */ }
 }
 
 function save(app) {
@@ -176,7 +184,11 @@ function readAll() {
   const templateDebts = all('SELECT * FROM template_debts')
   const template = (templateBills.length > 0 || templateDebts.length > 0) ? {
     bills: templateBills.map(b => ({ id: b.id, name: b.name, budgeted: b.budgeted, category: b.category })),
-    debts: templateDebts.map(d => ({ id: d.id, name: d.name, type: d.type, startingBalance: d.starting_balance })),
+    debts: templateDebts.map(d => ({
+      id: d.id, name: d.name, type: d.type,
+      startingBalance: d.starting_balance,
+      originalBalance: d.original_balance ?? d.starting_balance,
+    })),
   } : null
 
   // Closed cycles
@@ -204,7 +216,12 @@ function buildCycleObject(row) {
     id: row.id, date: row.date,
     paycheck: row.paycheck, otherIncome: row.other_income, totalIncome: row.total_income,
     status: row.status, closedAt: row.closed_at,
-    bills:         bills.map(b => ({ id: b.id, name: b.name, category: b.category, budgeted: b.budgeted, actual: b.actual, status: b.status })),
+    bills:         bills.map(b => ({
+      // Strip the cycle-prefix when handing back to React so bill.id matches what the UI expects
+      id: b.template_id || b.id,
+      templateId: b.template_id || null,
+      name: b.name, category: b.category, budgeted: b.budgeted, actual: b.actual, status: b.status,
+    })),
     debtPayments:  payments.map(p => ({ debtId: p.debt_id, debtName: p.debt_name, amountPaid: p.amount_paid })),
     debtSnapshots: snapshots.map(s => ({ id: s.debt_id, name: s.name, balance: s.balance })),
   }
@@ -233,8 +250,8 @@ function _writeAll(data) {
         [b.id, b.name, b.budgeted ?? 0, b.category ?? '', i])
     })
     ;(data.template.debts || []).forEach(d => {
-      run('INSERT INTO template_debts (id, name, type, starting_balance) VALUES (?, ?, ?, ?)',
-        [d.id, d.name, d.type ?? '', d.startingBalance ?? 0])
+      run('INSERT INTO template_debts (id, name, type, starting_balance, original_balance) VALUES (?, ?, ?, ?, ?)',
+        [d.id, d.name, d.type ?? '', d.startingBalance ?? 0, d.originalBalance ?? d.startingBalance ?? 0])
     })
   }
 
@@ -277,14 +294,14 @@ function upsertCycles(cycles, isActive) {
       [cycle.id, cycle.date, cycle.paycheck ?? 0, cycle.otherIncome ?? 0,
        cycle.totalIncome ?? 0, isActive, cycle.status ?? (isActive ? 'open' : 'closed'), cycle.closedAt ?? null])
 
-    // Bills — upsert each
+    // Bills — composite ID (cycleId::billId) so bills are unique per cycle
+    // and don't overwrite each other when template bills are reused across cycles.
+    run('DELETE FROM cycle_bills WHERE cycle_id = ?', [cycle.id])
     ;(cycle.bills || []).forEach((b, i) => {
-      run(`INSERT INTO cycle_bills (id, cycle_id, name, category, budgeted, actual, status, sort_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             name=excluded.name, category=excluded.category, budgeted=excluded.budgeted,
-             actual=excluded.actual, status=excluded.status, sort_order=excluded.sort_order`,
-        [b.id, cycle.id, b.name, b.category ?? '', b.budgeted ?? 0, b.actual ?? 0, b.status ?? 'untouched', i])
+      const rowId = `${cycle.id}::${b.id}`
+      run(`INSERT INTO cycle_bills (id, cycle_id, template_id, name, category, budgeted, actual, status, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [rowId, cycle.id, b.templateId || b.id, b.name, b.category ?? '', b.budgeted ?? 0, b.actual ?? 0, b.status ?? 'untouched', i])
     })
 
     // Debt payments — delete + reinsert (they can change in bulk)

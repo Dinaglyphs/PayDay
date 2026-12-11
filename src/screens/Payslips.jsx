@@ -1,5 +1,4 @@
-import React, { useRef, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import React, { useState } from 'react'
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -20,7 +19,6 @@ export default function Payslips({ data, persist }) {
   const [uploadState,  setUploadState]  = useState(null)
   const [dlStates,     setDlStates]     = useState({})
   const [confirmDelId, setConfirmDelId] = useState(null)
-  const fileInputRef  = useRef(null)
 
   const payslips = [...(data.payslips || [])].sort((a, b) => {
     if (b.year !== a.year) return b.year - a.year
@@ -29,33 +27,14 @@ export default function Payslips({ data, persist }) {
 
   // ── Upload ────────────────────────────────────────────────────────────────
 
-  async function handleFileChosen(e) {
-    const file = e.target.files?.[0]
-    if (!fileInputRef.current) return
-    fileInputRef.current.value = ''   // reset so same file can be re-chosen
-    if (!file) return
-
+  async function handleUpload() {
     setUploadState('uploading')
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const uid = session.user.id
+      const result = await window.electronAPI.uploadPayslip({ month, year })
+      if (result.canceled) { setUploadState(null); return }
+      if (!result.success) throw new Error(result.error || 'Upload failed')
 
-      const id       = Date.now().toString(36) + Math.random().toString(36).slice(2)
-      const filename = `payslip-${year}-${String(month).padStart(2, '0')}-${id}.pdf`
-      const storagePath = `${uid}/${filename}`
-
-      const { error } = await supabase.storage.from('payslips').upload(storagePath, file, { contentType: 'application/pdf' })
-      if (error) throw error
-
-      const payslip = {
-        id,
-        month:        parseInt(month),
-        year:         parseInt(year),
-        filename,
-        originalName: file.name,
-        uploadedAt:   new Date().toISOString(),
-      }
-      await persist({ ...data, payslips: [...(data.payslips || []), payslip] })
+      persist({ ...data, payslips: [...(data.payslips || []), result.payslip] })
       setUploadState('done')
       setTimeout(() => setUploadState(null), 2500)
     } catch (err) {
@@ -70,20 +49,9 @@ export default function Payslips({ data, persist }) {
   async function handleDownload(p) {
     setDlStates(s => ({ ...s, [p.id]: 'loading' }))
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const uid = session.user.id
-      const storagePath = `${uid}/${p.filename}`
-
-      const { data: blob, error } = await supabase.storage.from('payslips').download(storagePath)
-      if (error) throw error
-
-      const url = URL.createObjectURL(blob)
-      const a   = document.createElement('a')
-      a.href     = url
-      a.download = p.originalName || `Payslip-${p.year}-${String(p.month).padStart(2, '0')}.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
-      setDlStates(s => ({ ...s, [p.id]: 'done' }))
+      const result = await window.electronAPI.downloadPayslip({ filename: p.filename, month: p.month, year: p.year })
+      if (!result.success && !result.canceled) throw new Error(result.error || 'Download failed')
+      setDlStates(s => ({ ...s, [p.id]: result.canceled ? null : 'done' }))
     } catch (err) {
       console.error('Download error:', err)
       setDlStates(s => ({ ...s, [p.id]: 'error' }))
@@ -96,14 +64,11 @@ export default function Payslips({ data, persist }) {
 
   async function handleDelete(p) {
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const uid = session.user.id
-      await supabase.storage.from('payslips').remove([`${uid}/${p.filename}`])
+      await window.electronAPI.deletePayslip({ filename: p.filename })
     } catch (err) {
-      console.error('Storage delete error:', err)
+      console.error('Delete error:', err)
     }
-    const newPayslips = (data.payslips || []).filter(x => x.id !== p.id)
-    await persist({ ...data, payslips: newPayslips })
+    persist({ ...data, payslips: (data.payslips || []).filter(x => x.id !== p.id) })
     setConfirmDelId(null)
   }
 
@@ -147,18 +112,9 @@ export default function Payslips({ data, persist }) {
             />
           </div>
 
-          {/* Hidden file input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/pdf"
-            style={{ display: 'none' }}
-            onChange={handleFileChosen}
-          />
-
-          {/* Trigger button */}
+          {/* Upload button */}
           <button
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handleUpload}
             disabled={uploadState === 'uploading'}
             className="btn-primary"
             style={{
@@ -175,7 +131,7 @@ export default function Payslips({ data, persist }) {
         </div>
 
         <div style={{ fontSize: 11, color: 'var(--c-text-4)', marginTop: 10, lineHeight: 1.5 }}>
-          PDF files only. Files are stored securely in the cloud and accessible from any browser.
+          PDF files only. Files are stored locally on your device.
         </div>
       </div>
 

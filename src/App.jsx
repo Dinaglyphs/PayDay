@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { supabase } from './lib/supabase'
-import { loadData, savePreferences, saveTemplate, saveActiveSession, saveClosedCycle, deleteClosedCycle, emptyData } from './store/dataStore'
 import { CurrencyProvider } from './context/CurrencyContext'
 import ErrorBoundary from './components/ErrorBoundary'
-import Auth from './screens/Auth'
-import ResetPassword from './screens/ResetPassword'
 import Welcome from './screens/Welcome'
 import Setup from './screens/Setup'
 import Session from './screens/Session'
@@ -15,100 +11,57 @@ import CycleDetail from './screens/CycleDetail'
 import Payslips from './screens/Payslips'
 import Sidebar from './components/Sidebar'
 
-export default function App() {
-  const [user,             setUser]             = useState(undefined) // undefined = checking, null = signed out
-  const [data,             setData]             = useState(null)
-  const [loading,          setLoading]          = useState(true)
-  const [currentScreen,    setCurrentScreen]    = useState('session')
-  const [selectedCycleId,  setSelectedCycleId]  = useState(null)
-  const [sidebarOpen,      setSidebarOpen]      = useState(false)
-  const [passwordRecovery, setPasswordRecovery] = useState(false)
+function emptyData() {
+  return { preferences: { theme: 'light', currency: 'GBP' }, template: null, cycles: [], activeSession: null, payslips: [] }
+}
 
-  // Track previous data state for smart diffing (no re-renders)
+export default function App() {
+  const [data,            setData]            = useState(null)
+  const [loading,         setLoading]         = useState(true)
+  const [currentScreen,   setCurrentScreen]   = useState('session')
+  const [selectedCycleId, setSelectedCycleId] = useState(null)
+  const [sidebarOpen,     setSidebarOpen]     = useState(false)
   const dataRef = useRef(null)
 
-  // ── Auth listener ──────────────────────────────────────────────────────────
+  // ── Load data on mount via Electron IPC ───────────────────────────────────
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null)
-    })
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setPasswordRecovery(true)
-        return
-      }
-      setUser(session?.user ?? null)
-      if (!session) {
-        setData(null)
-        dataRef.current = null
-        setLoading(true)
-        setPasswordRecovery(false)
-      }
-    })
-    return () => subscription.unsubscribe()
-  }, [])
-
-  // ── Load data once user is confirmed ──────────────────────────────────────
-  useEffect(() => {
-    if (!user) return
-
-    document.documentElement.classList.remove('dark')
-
     async function init() {
       setLoading(true)
-      const loaded = await loadData()
-      const d = loaded || emptyData()
-      if (!d.preferences) d.preferences = {}
-      if (!d.preferences.theme)    d.preferences.theme    = 'light'
-      if (!d.preferences.currency) d.preferences.currency = 'GBP'
-      dataRef.current = d
-      setData(d)
-      if (d.preferences.theme === 'dark') {
-        document.documentElement.classList.add('dark')
-      } else {
-        document.documentElement.classList.remove('dark')
+      try {
+        const loaded = await window.electronAPI.readData()
+        const d = loaded || emptyData()
+        if (!d.preferences)          d.preferences = {}
+        if (!d.preferences.theme)    d.preferences.theme    = 'light'
+        if (!d.preferences.currency) d.preferences.currency = 'GBP'
+        if (!d.payslips)             d.payslips = []
+        dataRef.current = d
+        setData(d)
+        if (d.preferences.theme === 'dark') {
+          document.documentElement.classList.add('dark')
+        } else {
+          document.documentElement.classList.remove('dark')
+        }
+      } catch (err) {
+        console.error('Failed to load data:', err)
+        const d = emptyData()
+        dataRef.current = d
+        setData(d)
+      } finally {
+        setLoading(false)
       }
-      setLoading(false)
     }
     init()
-  }, [user])
+  }, [])
 
-  // ── Smart persist: only saves what changed ────────────────────────────────
+  // ── Persist: write full state to local SQLite via IPC ─────────────────────
   const persist = useCallback((newData) => {
-    const prev = dataRef.current
     dataRef.current = newData
     setData(newData)
-
-    // Preferences changed?
-    if (newData.preferences !== prev?.preferences) {
-      savePreferences(newData.preferences).catch(console.error)
-    }
-
-    // Template changed?
-    if (newData.template !== prev?.template) {
-      saveTemplate(newData.template).catch(console.error)
-    }
-
-    // Active session changed?
-    if (newData.activeSession !== prev?.activeSession) {
-      saveActiveSession(newData.activeSession).catch(console.error)
-    }
-
-    // New closed cycles?
-    const prevIds = new Set((prev?.cycles || []).map(c => c.id))
-    const newIds  = new Set((newData.cycles || []).map(c => c.id))
-    ;(newData.cycles || []).filter(c => !prevIds.has(c.id)).forEach(c => saveClosedCycle(c).catch(console.error))
-
-    // Deleted closed cycles?
-    ;[...prevIds].filter(id => !newIds.has(id)).forEach(id => deleteClosedCycle(id).catch(console.error))
-
-    // Payslips are saved directly in Payslips.jsx via supabase storage — no action needed here
+    window.electronAPI.writeData(newData).catch(console.error)
   }, [])
 
   function toggleTheme() {
-    const current = data.preferences?.theme || 'light'
-    const next = current === 'light' ? 'dark' : 'light'
+    const next = data.preferences?.theme === 'light' ? 'dark' : 'light'
     if (next === 'dark') {
       document.documentElement.classList.add('dark')
     } else {
@@ -117,34 +70,11 @@ export default function App() {
     persist({ ...data, preferences: { ...(data.preferences || {}), theme: next } })
   }
 
-  function handleSignOut() {
-    supabase.auth.signOut()
-  }
-
-  // ── Auth check in progress ────────────────────────────────────────────────
-  if (user === undefined) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <span style={{ fontSize: 14, color: 'var(--c-text-3)' }}>Loading…</span>
-      </div>
-    )
-  }
-
-  // ── Password recovery flow ────────────────────────────────────────────────
-  if (passwordRecovery) {
-    return <ResetPassword onDone={() => setPasswordRecovery(false)} />
-  }
-
-  // ── Not signed in ─────────────────────────────────────────────────────────
-  if (!user) {
-    return <Auth />
-  }
-
-  // ── Loading data ──────────────────────────────────────────────────────────
+  // ── Loading ───────────────────────────────────────────────────────────────
   if (loading || !data) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <span style={{ fontSize: 14, color: 'var(--c-text-3)' }}>Loading your data…</span>
+        <span style={{ fontSize: 14, color: 'var(--c-text-3)' }}>Loading…</span>
       </div>
     )
   }
@@ -208,7 +138,6 @@ export default function App() {
     <ErrorBoundary>
       <CurrencyProvider initialCurrency={data.preferences?.currency || 'GBP'}>
         <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', position: 'relative' }}>
-          {/* Mobile overlay */}
           {sidebarOpen && (
             <div className="mobile-overlay" onClick={() => setSidebarOpen(false)} />
           )}
@@ -220,11 +149,9 @@ export default function App() {
             deleteCycle={deleteCycle}
             isDark={isDark}
             toggleTheme={toggleTheme}
-            onSignOut={handleSignOut}
             sidebarOpen={sidebarOpen}
           />
           <main style={{ flex: 1, overflowY: 'auto', minWidth: 0 }}>
-            {/* Mobile header with hamburger */}
             <div className="mobile-header">
               <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

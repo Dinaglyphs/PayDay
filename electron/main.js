@@ -9,7 +9,7 @@ let mainWindow
 
 function getPayslipsDir() {
   if (app.isPackaged) {
-    return path.join(path.dirname(app.getPath('exe')), 'payday-payslips')
+    return path.join(app.getPath('userData'), 'payday-payslips')
   } else {
     return path.join(__dirname, '..', 'payday-payslips')
   }
@@ -129,7 +129,7 @@ function createWindow() {
   if (isDev) {
     mainWindow.loadURL('http://localhost:3000')
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../build/index.html'))
+    mainWindow.loadFile(path.join(app.getAppPath(), 'build', 'index.html'))
   }
   mainWindow.on('closed', () => { mainWindow = null })
 }

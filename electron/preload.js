@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-contextBridge.exposeInMainWorld('paydayAPI', {
+contextBridge.exposeInMainWorld('electronAPI', {
   readData:         ()               => ipcRenderer.invoke('read-data'),
   writeData:        (data)           => ipcRenderer.invoke('write-data', data),
   exportXlsx:       (cycleData, currencySymbol) => ipcRenderer.invoke('export-xlsx', { cycleData, currencySymbol }),
