@@ -1,277 +1,224 @@
 import React, { useState } from 'react'
-import { v4 as uuidv4 } from 'uuid'
-import { useCurrency } from '../context/CurrencyContext'
-import { deleteAccount } from '../store/dataStore'
+import { useApp, Money, Seg, NavRow, AddForm, CategorySelect } from '../ui'
+import { supabase } from '../lib/supabase'
+import { deleteAccount, deleteCloudSlip } from '../store/dataStore'
+import { clearSlips } from '../lib/slips'
+import { currencyName, searchCurrencies, symbolOf } from '../lib/currency'
+import { DEBT_TYPES, guessCategory, templateBillFor, usualDebtPayment } from '../lib/payday'
+import { toPence } from '../lib/money'
+import { usePayday } from '../usePayday'
 
-const CATEGORIES = ['Housing', 'Utilities', 'Debt repayment', 'Transport', 'Food & living', 'Savings', 'Personal', 'Other']
-const DEBT_TYPES = ['Credit card', 'Loan', 'Personal']
+const Group = ({ title, children }) => <section className="stack s8"><h2 className="label">{title}</h2>{children}</section>
 
-export default function Settings({ data, persist, toggleTheme }) {
-  const { currencyCode, setCurrencyCode, currencies } = useCurrency()
-  const template = data.template
-  const [tab, setTab] = useState('bills')
-  const [deleteConfirm, setDeleteConfirm] = useState(null)
-  const [deleteAccountStep, setDeleteAccountStep] = useState(0) // 0=idle, 1=confirm, 2=deleting
-  const [deleteAccountError, setDeleteAccountError] = useState(null)
-  const [newBill, setNewBill] = useState({ name: '', budgeted: '', category: 'Housing' })
-  const [newDebt, setNewDebt] = useState({ name: '', type: 'Credit card', startingBalance: '' })
-  // Local string buffers for decimal-typed inputs (otherwise parseFloat strips the trailing dot)
-  const [editingBillAmount, setEditingBillAmount] = useState({})
-  const [editingDebtBalance, setEditingDebtBalance] = useState({})
+export function Settings() {
+  const { data, prefs, setPrefs, code, symbol, go, say, user, signOut } = useApp()
+  const { session, nextPayday } = usePayday()
+  const [step, setStep] = useState('idle')   // idle → ask → busy
 
-  const isDark = data.preferences?.theme === 'dark'
-
-  function updateBill(id, field, value) {
-    persist({ ...data, template: { ...template, bills: template.bills.map(b => b.id === id ? { ...b, [field]: value } : b) } })
+  async function everything() {
+    try { (await import('../lib/exportXlsx')).exportEverything(data, symbol) } catch (e) { console.error(e); say("That file couldn't be made. Try again") }
   }
-  function deleteBill(id) {
-    persist({ ...data, template: { ...template, bills: template.bills.filter(b => b.id !== id) } })
-    setDeleteConfirm(null)
+  async function newPassword() {
+    const { error } = await supabase.auth.resetPasswordForEmail(user.email, { redirectTo: window.location.origin })
+    say(error ? "The email didn't send. Try again in a minute" : 'Check your email for a link to set a new password')
   }
-  function addBill() {
-    if (!newBill.name || !newBill.budgeted) return
-    persist({ ...data, template: { ...template, bills: [...template.bills, { ...newBill, id: uuidv4(), budgeted: parseFloat(newBill.budgeted) }] } })
-    setNewBill({ name: '', budgeted: '', category: 'Housing' })
+  async function remove() {
+    setStep('busy')
+    try {
+      for (const s of data.payslips || []) await deleteCloudSlip(s)   // the files aren't covered by delete_account
+      await deleteAccount()
+      await clearSlips(user.id)
+    } catch (e) { console.error(e); say("Your account wasn't fully deleted. Try again"); setStep('ask') }
   }
-  function updateDebt(id, field, value) {
-    persist({ ...data, template: { ...template, debts: template.debts.map(d => d.id === id ? { ...d, [field]: value } : d) } })
-  }
-  function deleteDebt(id) {
-    persist({ ...data, template: { ...template, debts: template.debts.filter(d => d.id !== id) } })
-    setDeleteConfirm(null)
-  }
-  function addDebt() {
-    if (!newDebt.name || !newDebt.startingBalance) return
-    const balance = parseFloat(newDebt.startingBalance)
-    persist({ ...data, template: { ...template, debts: [...template.debts, { ...newDebt, id: uuidv4(), startingBalance: balance, originalBalance: balance }] } })
-    setNewDebt({ name: '', type: 'Credit card', startingBalance: '' })
-  }
-
-  function handleCurrencyChange(code) {
-    setCurrencyCode(code)
-    persist({ ...data, preferences: { ...(data.preferences || {}), currency: code } })
-  }
-
-  const inp = {
-    padding: '4px 8px', border: '0.5px solid var(--c-input-border)', borderRadius: 4,
-    fontSize: 13, outline: 'none', background: 'var(--c-input-bg)', color: 'var(--c-text-1)'
-  }
-
-  const tabs = ['bills', 'debts', 'preferences']
-  const tabRadius = (t) => {
-    const i = tabs.indexOf(t)
-    if (i === 0)                return '6px 0 0 6px'
-    if (i === tabs.length - 1)  return '0 6px 6px 0'
-    return '0'
-  }
-
-  const pillStyle = (active) => ({
-    padding: '8px 20px', borderRadius: 20, cursor: 'pointer', fontSize: 13,
-    fontWeight: active ? 500 : 400, transition: 'all 0.15s',
-    background: active ? 'linear-gradient(135deg, #990099, #CC3399)' : 'rgba(255,255,255,0.06)',
-    border: active ? 'none' : '1px solid rgba(255,255,255,0.1)',
-    color: active ? '#ffffff' : 'rgba(230,230,230,0.6)',
-  })
 
   return (
-    <div className="content-page" style={{ maxWidth: 800 }}>
-      <h1 style={{ fontSize: 16, fontWeight: 500, color: 'var(--c-text-1)', margin: '0 0 20px' }}>Settings</h1>
-
-      {deleteConfirm && (
-        <div className="modal-overlay">
-          <div className="modal-panel" style={{ width: 340 }}>
-            <p style={{ fontSize: 14, color: 'var(--c-text-1)', margin: '0 0 16px' }}>
-              Delete <strong>{deleteConfirm.name}</strong>? This only affects the template.
-            </p>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => setDeleteConfirm(null)} className="btn-secondary" style={{ padding: '7px 14px', fontSize: 13 }}>Cancel</button>
-              <button
-                onClick={() => deleteConfirm._type === 'bill' ? deleteBill(deleteConfirm.id) : deleteDebt(deleteConfirm.id)}
-                className="btn-danger"
-                style={{ padding: '7px 14px', fontSize: 13, background: 'rgba(226,75,74,0.25)', fontWeight: 500 }}
-              >Delete</button>
-            </div>
-          </div>
+    <div className="stack s20">
+      <Group title="Money">
+        <div className="list">
+          <NavRow label="Currency" value={symbol === code ? code : `${code} ${symbol}`} onClick={() => go('currency')} />
+          <NavRow label="Regular bills" value={data.template.bills.length} onClick={() => go('bills')} />
+          <NavRow label="Debts" value={data.template.debts.length} onClick={() => go('debts')} />
+          {session && (
+            <label className="item" style={{ padding: '4px 0' }}>
+              <span>Next payday</span>
+              <input className="txt" style={{ width: 170 }} type="date" min={session.date} value={nextPayday} onChange={e => e.target.value > session.date && setPrefs({ nextPayday: e.target.value })} />
+            </label>
+          )}
         </div>
-      )}
+      </Group>
+      <Group title="Appearance"><Seg options={[['light', 'Light'], ['dark', 'Dark']]} value={prefs.theme === 'dark' ? 'dark' : 'light'} onChange={theme => setPrefs({ theme })} /></Group>
+      <Group title="Your data">
+        <div className="list">
+          <NavRow label="Payslips" onClick={() => go('payslips')} />
+          <NavRow label="Download everything (Excel)" onClick={everything} />
+        </div>
+      </Group>
+      <Group title="Account">
+        <div className="list">
+          <NavRow label="Change password" onClick={newPassword} />
+          <NavRow label="About PayDay" onClick={() => go('about')} />
+          <NavRow label="Sign out" onClick={signOut} />
+          <button className="row bad" onClick={() => setStep(step === 'ask' ? 'idle' : 'ask')} disabled={step === 'busy'}><span>Delete account</span></button>
+          {step !== 'idle' && (
+            <div className="stack s10" style={{ padding: '4px 0 16px' }}>
+              <p className="mute small">This erases your bills, debts, history and payslips for good. It can't be undone, so download your data first if you might want it.</p>
+              <div className="pills">
+                <button className="pill bad" disabled={step === 'busy'} onClick={remove}>{step === 'busy' ? 'Deleting' : 'Delete everything'}</button>
+                <button className="pill" disabled={step === 'busy'} onClick={() => setStep('idle')}>Keep my account</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Group>
+    </div>
+  )
+}
 
-      <div style={{ display: 'flex', gap: 2, marginBottom: 16 }}>
-        {tabs.map(t => (
-          <button
-            key={t} onClick={() => setTab(t)}
-            className={tab === t ? 'tab-btn-active' : 'tab-btn-inactive'}
-            style={{
-              padding: '7px 20px', border: '0.5px solid var(--c-border)',
-              borderRadius: tabRadius(t),
-              background: tab === t ? 'rgba(153,0,153,0.2)' : 'var(--c-bg-card)',
-              color: tab === t ? 'var(--c-text-1)' : 'var(--c-text-2)',
-              fontSize: 13, cursor: 'pointer', fontWeight: tab === t ? 500 : 400, textTransform: 'capitalize'
-            }}
-          >{t}</button>
+export function CurrencyList({ code, onPick }) {
+  const [q, setQ] = useState('')
+  const codes = searchCurrencies(q, code)
+  return (
+    <div className="stack">
+      <input className="txt" type="search" aria-label="Search currencies" placeholder="Search by name or code" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="list">
+        {codes.map(c => (
+          <button type="button" className="row" key={c} aria-pressed={c === code} onClick={() => onPick(c)}>
+            <span>{currencyName(c)}</span>
+            <span style={c === code ? { color: 'var(--acc)', fontWeight: 600 } : undefined}>{c === code && 'Selected, '}{c}{symbolOf(c) !== c && ` ${symbolOf(c)}`}</span>
+          </button>
         ))}
+        {!codes.length && <p className="mute" style={{ padding: '16px 0' }}>No currency matches that. Try its three-letter code, like NGN.</p>}
       </div>
+    </div>
+  )
+}
 
-      {tab === 'bills' && (
-        <div className="glass-card" style={{ overflow: 'hidden' }}>
-          <div className="table-header-row settings-row" style={{ padding: '8px 16px' }}>
-            <div className="settings-col-name" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Name</div>
-            <div className="settings-col-cat" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Category</div>
-            <div className="settings-col-amount" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Amount</div>
-            <div style={{ width: 44 }} />
-          </div>
-          {template.bills.map(bill => (
-            <div key={bill.id} className="settings-row" style={{ padding: '9px 16px', borderBottom: '0.5px solid var(--c-border-light)' }}>
-              <input type="text" value={bill.name} onChange={e => updateBill(bill.id, 'name', e.target.value)} className="settings-col-name" style={{ ...inp }} />
-              <select value={bill.category} onChange={e => updateBill(bill.id, 'category', e.target.value)} className="settings-col-cat">
-                {CATEGORIES.map(c => <option key={c}>{c}</option>)}
-              </select>
-              <input type="text" inputMode="decimal"
-                value={editingBillAmount[bill.id] !== undefined ? editingBillAmount[bill.id] : bill.budgeted}
-                onChange={e => { if (/^\d*\.?\d*$/.test(e.target.value) || e.target.value === '') setEditingBillAmount(p => ({ ...p, [bill.id]: e.target.value })) }}
-                onBlur={e => {
-                  const val = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
-                  updateBill(bill.id, 'budgeted', val)
-                  setEditingBillAmount(p => { const n = { ...p }; delete n[bill.id]; return n })
-                }}
-                className="settings-col-amount" style={{ ...inp, textAlign: 'right' }} />
-              <button onClick={() => setDeleteConfirm({ ...bill, _type: 'bill' })} className="btn-danger settings-col-del" style={{ padding: '4px 8px', fontSize: 12 }}>Del</button>
+export function Currency() {
+  const { code, setPrefs, say } = useApp()
+  return (
+    <div className="stack">
+      <p className="mute small">This changes the symbol everywhere. It doesn't convert your amounts.</p>
+      <CurrencyList code={code} onPick={c => { setPrefs({ currency: c }); say(`Currency set to ${currencyName(c)}`) }} />
+    </div>
+  )
+}
+
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1)
+
+function BillDetails({ bill, edit, remove }) {
+  const { prefs, setPrefs } = useApp()
+  const day = prefs.billDue?.[bill.id] || ''
+  return (
+    <div className="stack s10" style={{ width: '100%', padding: '4px 0 8px' }}>
+      <input className="txt" aria-label="Bill name" value={bill.name} maxLength={60} onChange={e => edit({ name: e.target.value })} />
+      <div className="two">
+        <CategorySelect value={bill.category} onChange={category => edit({ category })} />
+        <select className="txt" aria-label="Due day" value={day} onChange={e => setPrefs({ billDue: { ...prefs.billDue, [bill.id]: Number(e.target.value) || undefined } })}>
+          <option value="">No due day</option>
+          {DAYS.map(d => <option key={d} value={d}>Due day {d}</option>)}
+        </select>
+      </div>
+      <button className="sec bad" onClick={remove}>Remove this bill</button>
+    </div>
+  )
+}
+
+export function RegularBills() {
+  const { data, prefs, update, say } = useApp()
+  const { step } = usePayday()
+  const [open, setOpen] = useState(null)
+  const { bills } = data.template
+  const setBills = fn => update(d => ({ template: { ...d.template, bills: fn(d.template.bills) } }))
+  const edit = (id, change) => setBills(list => list.map(b => b.id === id ? { ...b, ...change } : b))
+
+  // In an open payday, a bill you haven't dealt with yet follows its regular amount.
+  function setAmount(bill, v) {
+    update(d => {
+      const follows = b => b.status === 'untouched' && toPence(b.actual) === toPence(b.budgeted) && templateBillFor(b, d.template)?.id === bill.id
+      return {
+        template: { ...d.template, bills: d.template.bills.map(b => b.id === bill.id ? { ...b, budgeted: v } : b) },
+        activeSession: d.activeSession && { ...d.activeSession, bills: d.activeSession.bills.map(b => follows(b) ? { ...b, budgeted: v, actual: v } : b) },
+      }
+    })
+  }
+  function remove(bill, i) {
+    setBills(list => list.filter(b => b.id !== bill.id))
+    say(`${bill.name} removed`, () => setBills(list => [...list.slice(0, i), bill, ...list.slice(i)]))
+  }
+  function add(name, amount, category) {
+    const id = crypto.randomUUID()
+    const now = data.activeSession && step !== 'done'
+    const bill = { name, category, budgeted: amount }
+    update(d => ({
+      template: { ...d.template, bills: [...d.template.bills, { ...bill, id }] },
+      ...(now && { activeSession: { ...d.activeSession, bills: [...d.activeSession.bills, { ...bill, id: `${crypto.randomUUID()}~${id}`, actual: amount, status: 'untouched' }] } }),
+    }))
+    say(data.activeSession && !now ? `${name} added, starting next payday` : `${name} added`)
+  }
+
+  return (
+    <div className="stack">
+      <p className="mute small">Filled in for you every payday. Tap a name to set its due day or category, or to remove it.</p>
+      {bills.length > 0 && (
+        <div className="list">
+          {bills.map((b, i) => (
+            <div key={b.id} className="item" style={{ flexWrap: 'wrap' }}>
+              <button className="plain grow" aria-expanded={open === b.id} onClick={() => setOpen(open === b.id ? null : b.id)}>
+                <span className="mid">{b.name || 'No name'}</span>
+                <span className="mute tiny">{b.category}{prefs.billDue?.[b.id] && `, due day ${prefs.billDue[b.id]}`}</span>
+              </button>
+              <Money value={b.budgeted} onChange={v => setAmount(b, v)} label={`${b.name} usual amount`} />
+              {open === b.id && <BillDetails bill={b} edit={change => edit(b.id, change)} remove={() => remove(b, i)} />}
             </div>
           ))}
-          <div className="settings-row" style={{ padding: '10px 16px', borderTop: '0.5px solid var(--c-border-light)', background: 'var(--c-bg-row)' }}>
-            <input type="text" placeholder="Bill name" value={newBill.name} onChange={e => setNewBill(p => ({ ...p, name: e.target.value }))} className="settings-col-name" style={{ ...inp }} />
-            <select value={newBill.category} onChange={e => setNewBill(p => ({ ...p, category: e.target.value }))} className="settings-col-cat">
-              {CATEGORIES.map(c => <option key={c}>{c}</option>)}
-            </select>
-            <input type="text" placeholder="Amount" value={newBill.budgeted} onChange={e => /^\d*\.?\d*$/.test(e.target.value) || e.target.value === '' ? setNewBill(p => ({ ...p, budgeted: e.target.value })) : null} className="settings-col-amount" style={{ ...inp, textAlign: 'right' }} />
-            <button onClick={addBill} className="btn-primary settings-col-del" style={{ padding: '6px 10px', fontSize: 12 }}>Add</button>
-          </div>
         </div>
       )}
+      <AddForm title="Add a regular bill" button="Add bill" amountLabel="Usual amount" onAdd={add} choice={{ guess: guessCategory, render: (v, set) => <CategorySelect value={v} onChange={set} /> }} />
+    </div>
+  )
+}
 
-      {tab === 'debts' && (
-        <div className="glass-card" style={{ overflow: 'hidden' }}>
-          <div className="table-header-row settings-row" style={{ padding: '8px 16px' }}>
-            <div className="settings-col-name" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Name</div>
-            <div className="settings-col-cat" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Type</div>
-            <div className="settings-col-amount" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Balance</div>
-            <div style={{ width: 44 }} />
+export const guessType = name => /loan/i.test(name) ? 'Loan' : /overdraft/i.test(name) ? 'Overdraft' : 'Credit card'
+const TypeSelect = ({ value, onChange }) => (
+  <select className="txt" aria-label="Type of debt" value={value} onChange={e => onChange(e.target.value)}>{[...new Set([...DEBT_TYPES, value])].map(t => <option key={t}>{t}</option>)}</select>
+)
+
+export function Debts() {
+  const { data, prefs, update, setPrefs, say } = useApp()
+  const { debts } = data.template
+  const setDebts = fn => update(d => ({ template: { ...d.template, debts: fn(d.template.debts) } }))
+  const edit = (id, change) => setDebts(list => list.map(d => d.id === id ? { ...d, ...change } : d))
+  function remove(debt, i) {
+    setDebts(list => list.filter(x => x.id !== debt.id))
+    say(`${debt.name} removed`, () => setDebts(list => [...list.slice(0, i), debt, ...list.slice(i)]))
+  }
+  return (
+    <div className="stack">
+      {debts.map((d, i) => (
+        <div className="card stack s10" key={d.id}>
+          <div className="two">
+            <input className="txt strong" aria-label="Debt name" value={d.name} maxLength={60} onChange={e => edit(d.id, { name: e.target.value })} />
+            <TypeSelect value={d.type || 'Credit card'} onChange={type => edit(d.id, { type })} />
           </div>
-          {template.debts.map(debt => (
-            <div key={debt.id} className="settings-row" style={{ padding: '9px 16px', borderBottom: '0.5px solid var(--c-border-light)' }}>
-              <input type="text" value={debt.name} onChange={e => updateDebt(debt.id, 'name', e.target.value)} className="settings-col-name" style={{ ...inp }} />
-              <select value={debt.type} onChange={e => updateDebt(debt.id, 'type', e.target.value)} className="settings-col-cat">
-                {DEBT_TYPES.map(t => <option key={t}>{t}</option>)}
-              </select>
-              <input type="text" inputMode="decimal"
-                value={editingDebtBalance[debt.id] !== undefined ? editingDebtBalance[debt.id] : debt.startingBalance}
-                onChange={e => { if (/^\d*\.?\d*$/.test(e.target.value) || e.target.value === '') setEditingDebtBalance(p => ({ ...p, [debt.id]: e.target.value })) }}
-                onBlur={e => {
-                  const val = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
-                  updateDebt(debt.id, 'startingBalance', val)
-                  setEditingDebtBalance(p => { const n = { ...p }; delete n[debt.id]; return n })
-                }}
-                className="settings-col-amount" style={{ ...inp, textAlign: 'right' }} />
-              <button onClick={() => setDeleteConfirm({ ...debt, _type: 'debt' })} className="btn-danger settings-col-del" style={{ padding: '4px 8px', fontSize: 12 }}>Del</button>
-            </div>
-          ))}
-          <div className="settings-row" style={{ padding: '10px 16px', borderTop: '0.5px solid var(--c-border-light)', background: 'var(--c-bg-row)' }}>
-            <input type="text" placeholder="Debt name" value={newDebt.name} onChange={e => setNewDebt(p => ({ ...p, name: e.target.value }))} className="settings-col-name" style={{ ...inp }} />
-            <select value={newDebt.type} onChange={e => setNewDebt(p => ({ ...p, type: e.target.value }))} className="settings-col-cat">
-              {DEBT_TYPES.map(t => <option key={t}>{t}</option>)}
-            </select>
-            <input type="text" placeholder="Balance" value={newDebt.startingBalance} onChange={e => /^\d*\.?\d*$/.test(e.target.value) || e.target.value === '' ? setNewDebt(p => ({ ...p, startingBalance: e.target.value })) : null} className="settings-col-amount" style={{ ...inp, textAlign: 'right' }} />
-            <button onClick={addDebt} className="btn-primary settings-col-del" style={{ padding: '6px 10px', fontSize: 12 }}>Add</button>
-          </div>
+          <div className="line"><span className="mute">Owed now</span><Money width={156} value={d.startingBalance} label={`${d.name} owed now`} onChange={v => edit(d.id, { startingBalance: v })} /></div>
+          <div className="line"><span className="mute">Usual payment</span><Money width={156} value={usualDebtPayment(d.id, prefs.debtPlan, data.cycles)} label={`${d.name} usual payment`} onChange={v => setPrefs({ debtPlan: { ...prefs.debtPlan, [d.id]: v } })} /></div>
+          <button className="qui" style={{ alignSelf: 'flex-start', marginLeft: -8 }} onClick={() => remove(d, i)}>Remove</button>
         </div>
-      )}
+      ))}
+      {!debts.length && <p className="mute">Add what you owe and PayDay works out when you'll be clear of it.</p>}
+      <AddForm title="Add a debt" button="Add debt" amountLabel="Amount owed" choice={{ guess: guessType, render: (v, set) => <TypeSelect value={v} onChange={set} /> }}
+        onAdd={(name, amount, type) => { setDebts(list => [...list, { id: crypto.randomUUID(), name, type, startingBalance: amount, originalBalance: amount }]); say(`${name} added`) }} />
+    </div>
+  )
+}
 
-      {tab === 'preferences' && (
-        <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: 28 }}>
-
-          {/* Currency */}
-          <div>
-            <div style={{ fontSize: 12, color: 'var(--c-text-4)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>Currency</div>
-            <select
-              value={currencyCode}
-              onChange={e => handleCurrencyChange(e.target.value)}
-              style={{ width: '100%', maxWidth: 320 }}
-            >
-              {currencies.map(c => (
-                <option key={c.code} value={c.code}>{c.symbol} — {c.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Appearance */}
-          <div>
-            <div style={{ fontSize: 12, color: 'var(--c-text-4)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>Appearance</div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={() => { if (isDark) toggleTheme() }} style={pillStyle(!isDark)}>Light</button>
-              <button onClick={() => { if (!isDark) toggleTheme() }} style={pillStyle(isDark)}>Dark</button>
-            </div>
-          </div>
-
-          {/* Danger zone */}
-          <div>
-            <div style={{ fontSize: 12, color: 'var(--c-text-4)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>Danger zone</div>
-            <div style={{
-              padding: '16px 18px', borderRadius: 10,
-              border: '1px solid rgba(226,75,74,0.3)',
-              background: 'rgba(226,75,74,0.04)',
-            }}>
-              <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-text-1)', marginBottom: 4 }}>Delete account</div>
-              <p style={{ fontSize: 12, color: 'var(--c-text-3)', margin: '0 0 14px', lineHeight: 1.6 }}>
-                Permanently deletes your account and all associated data — bills, cycles, debts, and payslips. This cannot be undone.
-              </p>
-              {deleteAccountError && (
-                <div style={{ fontSize: 12, color: 'var(--c-skipped-text)', marginBottom: 10 }}>{deleteAccountError}</div>
-              )}
-              {deleteAccountStep === 0 && (
-                <button
-                  onClick={() => setDeleteAccountStep(1)}
-                  className="btn-danger"
-                  style={{ padding: '7px 16px', fontSize: 13 }}
-                >
-                  Delete my account
-                </button>
-              )}
-              {deleteAccountStep === 1 && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 13, color: 'var(--c-text-2)' }}>Are you absolutely sure?</span>
-                  <button
-                    onClick={async () => {
-                      setDeleteAccountStep(2)
-                      setDeleteAccountError(null)
-                      try {
-                        await deleteAccount()
-                        // Auth listener will clear the app on sign-out
-                      } catch (err) {
-                        setDeleteAccountError(err.message || 'Something went wrong.')
-                        setDeleteAccountStep(0)
-                      }
-                    }}
-                    className="btn-danger"
-                    style={{ padding: '7px 16px', fontSize: 13, fontWeight: 500 }}
-                  >
-                    Yes, delete everything
-                  </button>
-                  <button
-                    onClick={() => setDeleteAccountStep(0)}
-                    className="btn-secondary"
-                    style={{ padding: '7px 14px', fontSize: 13 }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-              {deleteAccountStep === 2 && (
-                <span style={{ fontSize: 13, color: 'var(--c-text-3)' }}>Deleting…</span>
-              )}
-            </div>
-          </div>
-
-        </div>
-      )}
+export function About() {
+  return (
+    <div className="stack">
+      <h2 className="big">Know what's yours to spend</h2>
+      <p>On payday, PayDay takes what came in, sets aside your bills and debt payments, and shows you what's left until the next one.</p>
+      <p className="mute">It never connects to your bank. You type the amounts, and other PayDay users can't see them. New payslips stay on your own device.</p>
+      <p className="mute small">Made by Opeyemi Daniel Abatan, Dinaglyphs.</p>
     </div>
   )
 }
