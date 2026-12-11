@@ -1,227 +1,160 @@
 import { supabase } from '../lib/supabase'
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// Every database call goes through run(). Supabase reports problems in the
+// result instead of throwing, and an ignored error on load looks exactly like
+// an empty account, which would send someone back to setup and overwrite them.
+async function run(query) {
+  const { data, error } = await query
+  if (error) throw new Error(error.message || 'Database error')
+  return data
+}
 
 async function getUid() {
   const { data: { session } } = await supabase.auth.getSession()
-  return session?.user?.id ?? null
+  if (!session?.user?.id) throw new Error('You are signed out')
+  return session.user.id
 }
 
-function buildCycleObject(row, allBills, allPayments, allSnapshots) {
-  const bills     = allBills.filter(b => b.cycle_id === row.id).sort((a, b) => a.sort_order - b.sort_order)
-  const payments  = allPayments.filter(p => p.cycle_id === row.id)
-  const snapshots = allSnapshots.filter(s => s.cycle_id === row.id)
-  return {
-    id: row.id, date: row.date,
-    paycheck: row.paycheck, otherIncome: row.other_income, totalIncome: row.total_income,
-    status: row.status, closedAt: row.closed_at,
-    bills:         bills.map(b => ({ id: b.id, name: b.name, category: b.category, budgeted: b.budgeted, actual: b.actual, status: b.status })),
-    debtPayments:  payments.map(p => ({ debtId: p.debt_id, debtName: p.debt_name, amountPaid: p.amount_paid })),
-    debtSnapshots: snapshots.map(s => ({ id: s.debt_id, name: s.name, balance: s.balance })),
-  }
-}
-
-async function upsertCycle(uid, cycle, isActive) {
-  await supabase.from('cycles').upsert({
-    id: cycle.id, user_id: uid, date: cycle.date,
-    paycheck: cycle.paycheck ?? 0, other_income: cycle.otherIncome ?? 0,
-    total_income: cycle.totalIncome ?? 0, is_active: isActive ? 1 : 0,
-    status: cycle.status ?? (isActive ? 'open' : 'closed'),
-    closed_at: cycle.closedAt ?? null,
-  }, { onConflict: 'id' })
-
-  if (cycle.bills?.length > 0) {
-    await supabase.from('cycle_bills').upsert(
-      cycle.bills.map((b, i) => ({
-        id: b.id, cycle_id: cycle.id, user_id: uid,
-        name: b.name, category: b.category ?? '',
-        budgeted: b.budgeted ?? 0, actual: b.actual ?? 0,
-        status: b.status ?? 'untouched', sort_order: i,
-      })),
-      { onConflict: 'id' }
-    )
-  }
-
-  await supabase.from('cycle_debt_payments').delete().eq('cycle_id', cycle.id)
-  if (cycle.debtPayments?.length > 0) {
-    await supabase.from('cycle_debt_payments').insert(
-      cycle.debtPayments.map((p, i) => ({
-        id: `${cycle.id}-dp-${i}`, cycle_id: cycle.id, user_id: uid,
-        debt_id: p.debtId ?? '', debt_name: p.debtName ?? '', amount_paid: p.amountPaid ?? 0,
-      }))
-    )
-  }
-
-  await supabase.from('cycle_debt_snapshots').delete().eq('cycle_id', cycle.id)
-  if (cycle.debtSnapshots?.length > 0) {
-    await supabase.from('cycle_debt_snapshots').insert(
-      cycle.debtSnapshots.map((s, i) => ({
-        id: `${cycle.id}-ds-${i}`, cycle_id: cycle.id, user_id: uid,
-        debt_id: s.id ?? '', name: s.name ?? '', balance: s.balance ?? 0,
-      }))
-    )
+// Supabase returns at most 1,000 rows per call, so long histories need pages.
+const PAGE = 1000
+async function all(table, uid, order) {
+  const rows = []
+  for (let from = 0; ; from += PAGE) {
+    let q = supabase.from(table).select('*').eq('user_id', uid)
+    for (const [col, ascending] of order) q = q.order(col, { ascending })
+    const page = await run(q.range(from, from + PAGE - 1))
+    rows.push(...page)
+    if (page.length < PAGE) return rows
   }
 }
 
-// ── Load ──────────────────────────────────────────────────────────────────────
-
+// ── Load ─────────────────────────────────────────────────────────────────────
 export async function loadData() {
   const uid = await getUid()
-  if (!uid) return null
+  const [prefRows, tBills, tDebts, cycleRows, bills, payments, snapshots, slips] = await Promise.all([
+    all('preferences', uid, [['key', true]]),
+    all('template_bills', uid, [['sort_order', true], ['id', true]]),
+    all('template_debts', uid, [['id', true]]),
+    all('cycles', uid, [['created_at', false], ['id', true]]),
+    all('cycle_bills', uid, [['sort_order', true], ['id', true]]),
+    all('cycle_debt_payments', uid, [['id', true]]),
+    all('cycle_debt_snapshots', uid, [['id', true]]),
+    all('payslips', uid, [['uploaded_at', false], ['id', true]]),
+  ])
 
-  const { data: prefRows } = await supabase.from('preferences').select('key, value').eq('user_id', uid)
   const preferences = {}
-  for (const row of (prefRows || [])) {
+  for (const row of prefRows) {
     try { preferences[row.key] = JSON.parse(row.value) } catch { preferences[row.key] = row.value }
   }
 
-  const [{ data: tBills }, { data: tDebts }] = await Promise.all([
-    supabase.from('template_bills').select('*').eq('user_id', uid).order('sort_order'),
-    supabase.from('template_debts').select('*').eq('user_id', uid),
-  ])
-  const template = (tBills?.length > 0 || tDebts?.length > 0) ? {
-    bills: (tBills || []).map(b => ({ id: b.id, name: b.name, budgeted: b.budgeted, category: b.category })),
-    debts: (tDebts || []).map(d => ({
+  const template = tBills.length || tDebts.length || preferences.setupDone ? {
+    bills: tBills.map(b => ({ id: b.id, name: b.name, budgeted: b.budgeted, category: b.category })),
+    debts: tDebts.map(d => ({
       id: d.id, name: d.name, type: d.type,
-      startingBalance: d.starting_balance,
-      originalBalance: d.original_balance ?? d.starting_balance,
+      startingBalance: d.starting_balance, originalBalance: d.original_balance || d.starting_balance,
     })),
   } : null
 
-  const [{ data: closedRows }, { data: activeRows }] = await Promise.all([
-    supabase.from('cycles').select('*').eq('user_id', uid).eq('is_active', 0).order('created_at', { ascending: false }),
-    supabase.from('cycles').select('*').eq('user_id', uid).eq('is_active', 1).limit(1),
-  ])
-  const activeRow = activeRows?.[0] ?? null
-  const allCycleIds = [...(closedRows || []), ...(activeRow ? [activeRow] : [])].map(c => c.id)
+  const build = row => ({
+    id: row.id, date: row.date, paycheck: row.paycheck, otherIncome: row.other_income, totalIncome: row.total_income,
+    status: row.status, closedAt: row.closed_at,
+    bills: bills.filter(b => b.cycle_id === row.id).map(b => ({ id: b.id, name: b.name, category: b.category, budgeted: b.budgeted, actual: b.actual, status: b.status })),
+    debtPayments: payments.filter(p => p.cycle_id === row.id).map(p => ({ debtId: p.debt_id, debtName: p.debt_name, amountPaid: p.amount_paid })),
+    debtSnapshots: snapshots.filter(s => s.cycle_id === row.id).map(s => ({ id: s.debt_id, name: s.name, balance: s.balance })),
+  })
+  const active = cycleRows.find(c => c.is_active === 1)
 
-  let allBills = [], allPayments = [], allSnapshots = []
-  if (allCycleIds.length > 0) {
-    const [bRes, pRes, sRes] = await Promise.all([
-      supabase.from('cycle_bills').select('*').in('cycle_id', allCycleIds).order('sort_order'),
-      supabase.from('cycle_debt_payments').select('*').in('cycle_id', allCycleIds),
-      supabase.from('cycle_debt_snapshots').select('*').in('cycle_id', allCycleIds),
-    ])
-    allBills     = bRes.data || []
-    allPayments  = pRes.data || []
-    allSnapshots = sRes.data || []
-  }
-
-  const cycles        = (closedRows || []).map(r => buildCycleObject(r, allBills, allPayments, allSnapshots))
-  const activeSession = activeRow ? buildCycleObject(activeRow, allBills, allPayments, allSnapshots) : null
-
-  const { data: payslipRows } = await supabase
-    .from('payslips').select('*').eq('user_id', uid)
-    .order('year', { ascending: false }).order('month', { ascending: false })
-  const payslips = (payslipRows || []).map(p => ({
-    id: p.id, month: p.month, year: p.year,
-    filename: p.filename, originalName: p.original_name, uploadedAt: p.uploaded_at,
-  }))
-
-  return { preferences, template, cycles, activeSession, payslips }
-}
-
-// ── Targeted save functions ───────────────────────────────────────────────────
-
-export async function savePreferences(preferences) {
-  const uid = await getUid()
-  if (!uid || !preferences) return
-  const rows = Object.entries(preferences).map(([key, value]) => ({
-    user_id: uid, key, value: JSON.stringify(value),
-  }))
-  await supabase.from('preferences').upsert(rows, { onConflict: 'user_id,key' })
-}
-
-export async function saveTemplate(template) {
-  const uid = await getUid()
-  if (!uid || !template) return
-  await supabase.from('template_bills').delete().eq('user_id', uid)
-  if (template.bills?.length > 0) {
-    await supabase.from('template_bills').insert(
-      template.bills.map((b, i) => ({
-        id: b.id, user_id: uid, name: b.name,
-        budgeted: b.budgeted ?? 0, category: b.category ?? '', sort_order: i,
-      }))
-    )
-  }
-  await supabase.from('template_debts').delete().eq('user_id', uid)
-  if (template.debts?.length > 0) {
-    await supabase.from('template_debts').insert(
-      template.debts.map(d => ({
-        id: d.id, user_id: uid, name: d.name,
-        type: d.type ?? '', starting_balance: d.startingBalance ?? 0,
-        original_balance: d.originalBalance ?? d.startingBalance ?? 0,
-      }))
-    )
+  return {
+    preferences, template,
+    cycles: cycleRows.filter(c => c.is_active !== 1).map(build),
+    activeSession: active ? build(active) : null,
+    payslips: slips.map(p => ({ id: p.id, month: p.month, year: p.year, filename: p.filename, originalName: p.original_name, uploadedAt: p.uploaded_at })),
   }
 }
 
-export async function saveActiveSession(session) {
-  const uid = await getUid()
-  if (!uid) return
-  if (!session) {
-    await supabase.from('cycles').update({ is_active: 0 }).eq('user_id', uid).eq('is_active', 1)
-    return
+// ── Save ─────────────────────────────────────────────────────────────────────
+// Rows are written first and removed rows deleted after, so a connection that
+// drops half way can leave something extra behind but never lose anything.
+const idsGone = (prev = [], next = []) => { const keep = new Set(next.map(x => x.id)); return prev.filter(x => !keep.has(x.id)).map(x => x.id) }
+async function put(table, rows, onConflict = 'id') {
+  if (rows.length) await run(supabase.from(table).upsert(rows, { onConflict }))
+}
+async function drop(table, uid, ids) {
+  if (ids.length) await run(supabase.from(table).delete().eq('user_id', uid).in('id', ids))
+}
+
+async function saveTemplate(uid, prev, next) {
+  await put('template_bills', next.bills.map((b, i) => ({
+    id: b.id, user_id: uid, name: b.name, budgeted: b.budgeted ?? 0, category: b.category ?? '', sort_order: i,
+  })))
+  await put('template_debts', next.debts.map(d => ({
+    id: d.id, user_id: uid, name: d.name, type: d.type ?? '',
+    starting_balance: d.startingBalance ?? 0, original_balance: d.originalBalance ?? d.startingBalance ?? 0,
+  })))
+  await drop('template_bills', uid, idsGone(prev?.bills, next.bills))
+  await drop('template_debts', uid, idsGone(prev?.debts, next.debts))
+}
+
+async function saveCycle(uid, prev, cycle, isActive) {
+  await put('cycles', [{
+    id: cycle.id, user_id: uid, date: cycle.date, paycheck: cycle.paycheck ?? 0, other_income: cycle.otherIncome ?? 0,
+    total_income: cycle.totalIncome ?? 0, is_active: isActive ? 1 : 0, status: isActive ? 'open' : 'closed', closed_at: cycle.closedAt ?? null,
+  }])
+  await put('cycle_bills', (cycle.bills || []).map((b, i) => ({
+    id: b.id, cycle_id: cycle.id, user_id: uid, name: b.name, category: b.category ?? '',
+    budgeted: b.budgeted ?? 0, actual: b.actual ?? 0, status: b.status ?? 'untouched', sort_order: i,
+  })))
+  await drop('cycle_bills', uid, idsGone(prev?.bills, cycle.bills))
+
+  const keepOnly = async (table, rows) => {
+    await put(table, rows)
+    let q = supabase.from(table).delete().eq('user_id', uid).eq('cycle_id', cycle.id)
+    if (rows.length) q = q.not('id', 'in', `(${rows.map(r => `"${r.id}"`).join(',')})`)
+    await run(q)
   }
-  await upsertCycle(uid, session, true)
+  await keepOnly('cycle_debt_payments', (cycle.debtPayments || []).map((p, i) => ({
+    id: `${cycle.id}-dp-${i}`, cycle_id: cycle.id, user_id: uid, debt_id: p.debtId ?? '', debt_name: p.debtName ?? '', amount_paid: p.amountPaid ?? 0,
+  })))
+  await keepOnly('cycle_debt_snapshots', (cycle.debtSnapshots || []).map((s, i) => ({
+    id: `${cycle.id}-ds-${i}`, cycle_id: cycle.id, user_id: uid, debt_id: s.id ?? '', name: s.name ?? '', balance: s.balance ?? 0,
+  })))
 }
 
-export async function saveClosedCycle(cycle) {
+/** Write whatever changed between two versions of the data. Safe to repeat. */
+export async function saveChanges(prev, next) {
   const uid = await getUid()
-  if (!uid) return
-  await upsertCycle(uid, cycle, false)
+  if (next.template && next.template !== prev.template) await saveTemplate(uid, prev.template, next.template)
+
+  const before = new Map([...(prev.cycles || []), prev.activeSession].filter(Boolean).map(c => [c.id, c]))
+  for (const c of next.cycles || []) {
+    const old = before.get(c.id)
+    if (c !== old || prev.activeSession?.id === c.id) await saveCycle(uid, old, c, false)
+  }
+  if (next.activeSession && next.activeSession !== prev.activeSession) {
+    await saveCycle(uid, before.get(next.activeSession.id), next.activeSession, true)
+  }
+
+  const now = new Set([...(next.cycles || []), next.activeSession].filter(Boolean).map(c => c.id))
+  for (const id of before.keys()) {
+    if (now.has(id)) continue
+    for (const t of ['cycle_bills', 'cycle_debt_payments', 'cycle_debt_snapshots']) await run(supabase.from(t).delete().eq('user_id', uid).eq('cycle_id', id))
+    await drop('cycles', uid, [id])
+  }
+
+  const prefs = Object.entries(next.preferences || {}).filter(([k, v]) => v !== undefined && v !== prev.preferences?.[k])
+  await put('preferences', prefs.map(([key, value]) => ({ user_id: uid, key, value: JSON.stringify(value) })), 'user_id,key')
 }
 
-export async function deleteClosedCycle(cycleId) {
-  const uid = await getUid()
-  if (!uid) return
-  await supabase.from('cycle_bills').delete().eq('cycle_id', cycleId)
-  await supabase.from('cycle_debt_payments').delete().eq('cycle_id', cycleId)
-  await supabase.from('cycle_debt_snapshots').delete().eq('cycle_id', cycleId)
-  await supabase.from('cycles').delete().eq('id', cycleId).eq('user_id', uid)
-}
-
+// ── Account and old cloud payslips ───────────────────────────────────────────
 export async function deleteAccount() {
-  const { error } = await supabase.rpc('delete_account')
-  if (error) throw error
+  await run(supabase.rpc('delete_account'))
   await supabase.auth.signOut()
 }
-
-// ── Legacy full save (used during onboarding setup) ───────────────────────────
-
-export async function saveData(data) {
-  const uid = await getUid()
-  if (!uid) return
-  await savePreferences(data.preferences)
-  await saveTemplate(data.template)
-  await supabase.from('cycles').update({ is_active: 0 }).eq('user_id', uid)
-  const allCycles = [
-    ...(data.cycles || []).map(c => ({ ...c, _active: false })),
-    ...(data.activeSession ? [{ ...data.activeSession, _active: true }] : []),
-  ]
-  for (const cycle of allCycles) {
-    await upsertCycle(uid, cycle, cycle._active)
-  }
-  if (data.payslips) {
-    const { data: existing } = await supabase.from('payslips').select('id').eq('user_id', uid)
-    const existingIds = new Set((existing || []).map(r => r.id))
-    const currentIds  = new Set(data.payslips.map(p => p.id))
-    const toInsert = data.payslips.filter(p => !existingIds.has(p.id))
-    const toDelete = [...existingIds].filter(id => !currentIds.has(id))
-    if (toInsert.length > 0) {
-      await supabase.from('payslips').insert(
-        toInsert.map(p => ({
-          id: p.id, user_id: uid, month: p.month, year: p.year,
-          filename: p.filename, original_name: p.originalName ?? '', uploaded_at: p.uploadedAt,
-        }))
-      )
-    }
-    if (toDelete.length > 0) {
-      await supabase.from('payslips').delete().in('id', toDelete)
-    }
-  }
+export async function downloadCloudSlip(slip) {
+  return run(supabase.storage.from('payslips').download(`${await getUid()}/${slip.filename}`))
 }
-
-export function emptyData() {
-  return { template: null, cycles: [], activeSession: null }
+export async function deleteCloudSlip(slip) {
+  const uid = await getUid()
+  await run(supabase.storage.from('payslips').remove([`${uid}/${slip.filename}`]))
+  await drop('payslips', uid, [slip.id])
 }

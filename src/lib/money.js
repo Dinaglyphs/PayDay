@@ -7,12 +7,14 @@ export const toPence = v => Math.round((parseFloat(v) || 0) * 100)
 export const fromPence = p => p / 100
 
 const sumPence = (items, pick) => items.reduce((s, x) => s + toPence(pick(x)), 0)
+// What a bill is expected to cost this time: the edited amount if there is one.
+const expected = b => b.actual ?? b.budgeted
 const billsWith = (bills, status) => bills.filter(b => b.status === status)
 
 /**
  * Full summary of one pay cycle (closed cycle or active session).
  * - confirmedOut = sorted bills (actual amount) + debt payments
- * - pending      = pending bills at budgeted amount ("in motion")
+ * - pending      = pending bills at this payday's amount ("in motion")
  * - remaining    = income − confirmedOut − pending
  * - unallocated  = remaining − skipped bills (skipped money still owed)
  * - balance      = income − confirmedOut (what was actually left after paying)
@@ -26,9 +28,9 @@ export function cycleSummary(cycle = {}) {
     ? toPence(cycle.totalIncome)
     : toPence(cycle.paycheck) + toPence(cycle.otherIncome)
   const billsSorted = sumPence(billsWith(bills, 'sorted'), b => b.actual)
-  const pending = sumPence(billsWith(bills, 'pending'), b => b.budgeted)
-  const skipped = sumPence(billsWith(bills, 'skipped'), b => b.budgeted)
-  const untouched = sumPence(billsWith(bills, 'untouched'), b => b.budgeted)
+  const pending = sumPence(billsWith(bills, 'pending'), expected)
+  const skipped = sumPence(billsWith(bills, 'skipped'), expected)
+  const untouched = sumPence(billsWith(bills, 'untouched'), expected)
   const debtPaid = sumPence(payments, p => p.amountPaid)
 
   const confirmedOut = billsSorted + debtPaid

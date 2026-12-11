@@ -1,7 +1,16 @@
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
 import { cycleSummary } from './money'
+import { saveBlob } from './slips'
 
-export async function exportPdf(cycle, currencySymbol = '£') {
+// The PDF's built-in fonts only cover Western European characters, and anything
+// else (₦, ₵, ẹ) makes the whole export fail. Drop accents, swap what's left.
+const latin = text => String(text ?? '').replace(/[^\x20-\xFF€]/g, ch => {
+  const bare = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return /^[\x20-\xFF]+$/.test(bare) ? bare : ch === '’' || ch === '‘' ? "'" : ch === '–' || ch === '—' ? '-' : '?'
+})
+
+export async function exportPdf(cycle, currencySymbol = '£', code = '') {
+  if (latin(currencySymbol) !== currencySymbol) currencySymbol = `${code} `
   const pdfDoc = await PDFDocument.create()
   const page   = pdfDoc.addPage([595.28, 841.89])
   const { width, height } = page.getSize()
@@ -31,7 +40,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
 
   const getPage  = () => currentPage
   const drawRect = (x, yPos, w, h, color) => getPage().drawRectangle({ x, y: yPos, width: w, height: h, color })
-  const drawText = (text, x, yPos, size, font, color) => getPage().drawText(String(text ?? ''), { x, y: yPos, size, font, color })
+  const drawText = (text, x, yPos, size, font, color) => getPage().drawText(latin(text), { x, y: yPos, size, font, color })
 
   const checkPageBreak = (needed) => {
     if (y - needed < 60) {
@@ -41,7 +50,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
     }
   }
 
-  const fmt = n => `${currencySymbol}${Number(n || 0).toFixed(2)}`
+  const fmt = n => `${currencySymbol}${Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
   // Background
   drawRect(0, 0, width, height, bgBase)
@@ -53,7 +62,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   drawRect(0, height - headerH, 4, headerH, fuchsia)
   drawText('PayDay', margin, height - 26, 22, fontBold, textPrimary)
   drawText('by Dinaglyphs', margin + 78, height - 18, 9, fontOblique, fuchsia)
-  drawText('Cycle Report', width - margin - 110, height - 22, 10, fontRegular, rgb(0.6, 0.4, 0.7))
+  drawText('Payday report', width - margin - 110, height - 22, 10, fontRegular, rgb(0.6, 0.4, 0.7))
   drawText(cycle.date || '', width - margin - 80, height - 36, 12, fontBold, textPrimary)
   y = height - headerH - 22
 
@@ -65,7 +74,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
 
   const cards = [
     { label: 'Total income',  value: fmt(cycle.totalIncome), color: textPrimary },
-    { label: 'Confirmed out', value: fmt(confirmedOut),      color: sortedGreen },
+    { label: 'Paid out', value: fmt(confirmedOut),      color: sortedGreen },
     { label: 'Remaining',     value: fmt(remaining),         color: remaining >= 0 ? pendingAmber : skippedRed },
   ]
   const cardW = (colWidth - 16) / 3
@@ -88,7 +97,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   drawRect(margin, y + 14, colWidth, 1, magenta)
   drawText('BILL',     margin + 8,   y, 7, fontBold, textPrimary)
   drawText('CATEGORY', margin + 165, y, 7, fontBold, textPrimary)
-  drawText('BUDGETED', margin + 285, y, 7, fontBold, textPrimary)
+  drawText('USUAL', margin + 285, y, 7, fontBold, textPrimary)
   drawText('ACTUAL',   margin + 355, y, 7, fontBold, textPrimary)
   drawText('STATUS',   margin + 425, y, 7, fontBold, textPrimary)
   y -= 22
@@ -101,7 +110,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
     drawRect(margin, y - 8, colWidth, 20, i % 2 === 0 ? bgCard : bgCardAlt)
     const barColor = bill.status === 'sorted' ? sortedGreen : bill.status === 'pending' ? pendingAmber : bill.status === 'skipped' ? skippedRed : textMuted
     drawRect(margin, y - 8, 3, 20, barColor)
-    const statusLabel = bill.status ? bill.status.charAt(0).toUpperCase() + bill.status.slice(1) : 'Untouched'
+    const statusLabel = { sorted: 'Paid', pending: 'Not paid', skipped: 'Skipped' }[bill.status] || 'Not decided'
     drawText(bill.name || '',     margin + 10,  y, 8, fontRegular, textPrimary)
     drawText(bill.category || '', margin + 165, y, 8, fontRegular, textSecondary)
     drawText(fmt(bill.budgeted),  margin + 285, y, 8, fontRegular, textSecondary)
@@ -119,16 +128,16 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   const pendingT = summary.pending
   const skippedT = summary.skipped
   const unalloc  = summary.unallocated
-  drawText(`Sorted: ${fmt(sortedT)}`,      margin + 8,   y, 8, fontBold, sortedGreen)
-  drawText(`Pending: ${fmt(pendingT)}`,    margin + 120, y, 8, fontBold, pendingAmber)
+  drawText(`Paid: ${fmt(sortedT)}`,      margin + 8,   y, 8, fontBold, sortedGreen)
+  drawText(`Not paid: ${fmt(pendingT)}`,    margin + 120, y, 8, fontBold, pendingAmber)
   drawText(`Skipped: ${fmt(skippedT)}`,    margin + 240, y, 8, fontBold, skippedRed)
-  drawText(`Unallocated: ${fmt(unalloc)}`, margin + 360, y, 8, fontBold, textPrimary)
+  drawText(`Free: ${fmt(unalloc)}`, margin + 360, y, 8, fontBold, textPrimary)
   y -= 30
 
   // Debt payments
   if (cycle.debtPayments?.length > 0) {
     checkPageBreak(60)
-    drawText('DEBT PAYMENTS THIS CYCLE', margin, y, 9, fontBold, fuchsia)
+    drawText('DEBT PAYMENTS', margin, y, 9, fontBold, fuchsia)
     drawRect(margin, y - 3, 90, 1, fuchsia)
     y -= 18
     drawRect(margin, y - 8, colWidth, 22, patriarch)
@@ -150,7 +159,7 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   // Debt snapshot
   if (cycle.debtSnapshots?.length > 0) {
     checkPageBreak(60)
-    drawText('DEBT SNAPSHOT AT CLOSE', margin, y, 9, fontBold, fuchsia)
+    drawText('DEBTS AT CLOSE', margin, y, 9, fontBold, fuchsia)
     drawRect(margin, y - 3, 82, 1, fuchsia)
     y -= 18
     drawRect(margin, y - 8, colWidth, 22, patriarch)
@@ -174,16 +183,10 @@ export async function exportPdf(cycle, currencySymbol = '£') {
   drawRect(0, 35, 4, 36, fuchsia)
   drawText('Generated by PayDay by Dinaglyphs', margin, 22, 7, fontRegular, textMuted)
   drawText(`Exported on ${new Date().toLocaleDateString('en-GB')}`, margin, 10, 7, fontRegular, textMuted)
-  drawText('Vibecoded by',          width - margin - 175, 22, 7, fontRegular, textMuted)
+  drawText('Made by',          width - margin - 175, 22, 7, fontRegular, textMuted)
   drawText('Opeyemi Daniel Abatan', width - margin - 130, 22, 7, fontOblique, rgb(0.6, 0.3, 0.7))
   drawText('@dinaglyphs',           width - margin - 60,  10, 7, fontOblique, rgb(0.5, 0.2, 0.6))
 
   const pdfBytes = await pdfDoc.save()
-  const blob = new Blob([pdfBytes], { type: 'application/pdf' })
-  const url  = URL.createObjectURL(blob)
-  const a    = document.createElement('a')
-  a.href     = url
-  a.download = `PayDay-Cycle-${cycle.date}.pdf`
-  a.click()
-  URL.revokeObjectURL(url)
+  saveBlob(new Blob([pdfBytes], { type: 'application/pdf' }), `PayDay-${cycle.date}.pdf`)
 }

@@ -1,245 +1,181 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
-import { loadData, savePreferences, saveTemplate, saveActiveSession, saveClosedCycle, deleteClosedCycle, emptyData } from './store/dataStore'
-import { CurrencyProvider } from './context/CurrencyContext'
-import ErrorBoundary from './components/ErrorBoundary'
+import { makeMoney } from './lib/currency'
+import { loadData, saveChanges } from './store/dataStore'
+import { createSync } from './store/sync'
+import { AppContext, Icon } from './ui'
 import Auth from './screens/Auth'
 import ResetPassword from './screens/ResetPassword'
-import Welcome from './screens/Welcome'
 import Setup from './screens/Setup'
-import Session from './screens/Session'
-import DebtTracker from './screens/DebtTracker'
-import AnnualWrap from './screens/AnnualWrap'
-import Settings from './screens/Settings'
-import CycleDetail from './screens/CycleDetail'
+import Now from './screens/Now'
+import Payday from './screens/Payday'
+import { Progress, PastPayday, YearView } from './screens/Progress'
 import Payslips from './screens/Payslips'
-import Sidebar from './components/Sidebar'
+import { Settings, Currency, RegularBills, Debts, About } from './screens/Settings'
+
+const TABS = [['now', 'Now'], ['payday', 'Payday'], ['progress', 'Progress']]
+const SCREENS = {
+  now: [Now, 'PayDay'], payday: [Payday, 'Payday'], progress: [Progress, 'Progress'],
+  past: [PastPayday, 'Past payday', 'progress'], year: [YearView, 'Your year', 'progress'], payslips: [Payslips, 'Payslips', 'progress'],
+  settings: [Settings, 'Settings', 'now'], currency: [Currency, 'Currency', 'settings'], bills: [RegularBills, 'Regular bills', 'settings'],
+  debts: [Debts, 'Debts', 'settings'], about: [About, 'About', 'settings'],
+}
+
+// Screens live in the address (#/progress) so the phone's back button works.
+function readRoute() {
+  const [screen, id] = window.location.hash.replace(/^#\/?/, '').split('/')
+  return SCREENS[screen] ? { screen, id } : { screen: 'now' }
+}
+function useRoute() {
+  const [route, setRoute] = useState(readRoute)
+  useEffect(() => {
+    const sync = () => setRoute(readRoute())
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
+  const go = useCallback((screen, id) => {
+    window.history.pushState({ depth: (window.history.state?.depth || 0) + 1 }, '', `#/${screen}${id ? `/${id}` : ''}`)
+    setRoute({ screen, id })
+  }, [])
+  const back = useCallback(() => {
+    if (window.history.state?.depth > 0) window.history.back()
+    else go(SCREENS[readRoute().screen][2] || 'now')
+  }, [go])
+  return { ...route, go, back }
+}
+
+const Solo = ({ children }) => <div className="solo mid-page">{children}</div>
 
 export default function App() {
-  const [user,             setUser]             = useState(undefined) // undefined = checking, null = signed out
-  const [data,             setData]             = useState(null)
-  const [loading,          setLoading]          = useState(true)
-  const [currentScreen,    setCurrentScreen]    = useState('session')
-  const [selectedCycleId,  setSelectedCycleId]  = useState(null)
-  const [sidebarOpen,      setSidebarOpen]      = useState(false)
-  const [passwordRecovery, setPasswordRecovery] = useState(false)
-
-  // Track previous data state for smart diffing (no re-renders)
+  const [user, setUser] = useState(undefined)      // undefined = checking, null = signed out
+  const [recovery, setRecovery] = useState(false)
+  const [data, setData] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [saveState, setSaveState] = useState('saved')
+  const [toast, setToast] = useState(null)
+  const route = useRoute()
+  const sync = useRef(null)
+  sync.current ||= createSync({ save: saveChanges, onStatus: setSaveState })
   const dataRef = useRef(null)
 
-  // ── Auth listener ──────────────────────────────────────────────────────────
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null)
-    })
-
+    supabase.auth.getSession().then(({ data: { session } }) => setUser(session?.user ?? null)).catch(() => setUser(null))
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setPasswordRecovery(true)
-        return
-      }
-      setUser(session?.user ?? null)
-      if (!session) {
-        setData(null)
-        dataRef.current = null
-        setLoading(true)
-        setPasswordRecovery(false)
-      }
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true)
+      // Keep the same object for the same person, or a token refresh would reload everything.
+      setUser(old => (old?.id && old.id === session?.user?.id ? old : session?.user ?? null))
+      if (!session) setRecovery(false)
     })
     return () => subscription.unsubscribe()
   }, [])
 
-  // ── Load data once user is confirmed ──────────────────────────────────────
+  const show = useCallback(d => { sync.current.reset(d); dataRef.current = d; setData(d) }, [])
+  const load = useCallback(async () => {
+    setLoadError(null)
+    try { show(await loadData()) } catch (e) { console.error('Load failed:', e); setLoadError(e) }
+  }, [show])
   useEffect(() => {
-    if (!user) return
+    show(null); setLoadError(null)
+    if (user) load()
+  }, [user, load, show])
 
-    document.documentElement.classList.remove('dark')
-
-    async function init() {
-      setLoading(true)
-      const loaded = await loadData()
-      const d = loaded || emptyData()
-      if (!d.preferences) d.preferences = {}
-      if (!d.preferences.theme)    d.preferences.theme    = 'light'
-      if (!d.preferences.currency) d.preferences.currency = 'GBP'
-      dataRef.current = d
-      setData(d)
-      if (d.preferences.theme === 'dark') {
-        document.documentElement.classList.add('dark')
-      } else {
-        document.documentElement.classList.remove('dark')
-      }
-      setLoading(false)
+  // Leaving the page: save straight away. Coming back after a while: fetch what
+  // another device may have changed, unless there is unsaved work here.
+  useEffect(() => {
+    let hiddenAt = Date.now()
+    const onVisible = () => {
+      if (!dataRef.current) return
+      if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); sync.current.flush(); return }
+      if (Date.now() - hiddenAt < 60000 || sync.current.dirty()) return
+      const before = dataRef.current
+      loadData().then(d => { if (dataRef.current === before) show(d) }).catch(() => {})
     }
-    init()
-  }, [user])
-
-  // ── Smart persist: only saves what changed ────────────────────────────────
-  const persist = useCallback((newData) => {
-    const prev = dataRef.current
-    dataRef.current = newData
-    setData(newData)
-
-    // Preferences changed?
-    if (newData.preferences !== prev?.preferences) {
-      savePreferences(newData.preferences).catch(console.error)
+    const onLeave = e => { if (dataRef.current && sync.current.dirty()) { sync.current.flush(); e.preventDefault(); e.returnValue = '' } }
+    const onOnline = () => { if (dataRef.current) sync.current.flush() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('beforeunload', onLeave)
+    window.addEventListener('online', onOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('beforeunload', onLeave)
+      window.removeEventListener('online', onOnline)
     }
+  }, [show])
 
-    // Template changed?
-    if (newData.template !== prev?.template) {
-      saveTemplate(newData.template).catch(console.error)
-    }
+  const update = useCallback(change => {
+    const next = { ...dataRef.current, ...change(dataRef.current) }
+    dataRef.current = next; setData(next); sync.current.set(next)
+  }, [])
+  const setPrefs = useCallback(p => update(d => ({ preferences: { ...d.preferences, ...p } })), [update])
 
-    // Active session changed?
-    if (newData.activeSession !== prev?.activeSession) {
-      saveActiveSession(newData.activeSession).catch(console.error)
-    }
-
-    // New closed cycles?
-    const prevIds = new Set((prev?.cycles || []).map(c => c.id))
-    const newIds  = new Set((newData.cycles || []).map(c => c.id))
-    ;(newData.cycles || []).filter(c => !prevIds.has(c.id)).forEach(c => saveClosedCycle(c).catch(console.error))
-
-    // Deleted closed cycles?
-    ;[...prevIds].filter(id => !newIds.has(id)).forEach(id => deleteClosedCycle(id).catch(console.error))
-
-    // Payslips are saved directly in Payslips.jsx via supabase storage — no action needed here
+  const timer = useRef()
+  const say = useCallback((text, undo) => {
+    clearTimeout(timer.current); setToast({ text, undo })
+    timer.current = setTimeout(() => setToast(null), undo ? 6000 : 3000)
   }, [])
 
-  function toggleTheme() {
-    const current = data.preferences?.theme || 'light'
-    const next = current === 'light' ? 'dark' : 'light'
-    if (next === 'dark') {
-      document.documentElement.classList.add('dark')
-    } else {
-      document.documentElement.classList.remove('dark')
-    }
-    persist({ ...data, preferences: { ...(data.preferences || {}), theme: next } })
-  }
+  const dark = data?.preferences.theme === 'dark'
+  useEffect(() => { document.documentElement.classList.toggle('dark', dark) }, [dark])
+  const currency = data?.preferences.currency || 'GBP'
+  const money = useMemo(() => makeMoney(currency), [currency])
 
-  function handleSignOut() {
-    supabase.auth.signOut()
-  }
+  const signOut = useCallback(async () => {
+    if (!await sync.current.flush()) return say("Can't sign out yet. Your last change hasn't saved")
+    await supabase.auth.signOut()
+    window.history.replaceState(null, '', '#/now')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [say])
 
-  // ── Auth check in progress ────────────────────────────────────────────────
-  if (user === undefined) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <span style={{ fontSize: 14, color: 'var(--c-text-3)' }}>Loading…</span>
-      </div>
-    )
-  }
+  const mainRef = useRef(null)
+  useEffect(() => { mainRef.current?.scrollTo(0, 0) }, [route.screen, route.id])
+  const lastTab = useRef('now')
 
-  // ── Password recovery flow ────────────────────────────────────────────────
-  if (passwordRecovery) {
-    return <ResetPassword onDone={() => setPasswordRecovery(false)} />
-  }
+  if (recovery) return <ResetPassword onDone={() => setRecovery(false)} />
+  if (user === undefined) return <Solo><p className="mute">Loading</p></Solo>
+  if (!user) return <Auth />
+  if (loadError) return (
+    <Solo>
+      <h1 className="big">Can't reach your data</h1>
+      <p className="mute">Nothing has been lost. This is usually the internet connection, or the server waking up.</p>
+      <button className="pri" onClick={load}>Try again</button>
+      <button className="qui" onClick={() => supabase.auth.signOut()}>Sign out</button>
+    </Solo>
+  )
+  if (!data) return <Solo><p className="mute">Loading your data</p></Solo>
 
-  // ── Not signed in ─────────────────────────────────────────────────────────
-  if (!user) {
-    return <Auth />
-  }
+  const app = { data, prefs: data.preferences, update, setPrefs, say, user, signOut, ...money, ...route }
+  const toastBox = (
+    <div role="status">
+      {toast && <div className="toast"><span>{toast.text}</span>{toast.undo && <button onClick={() => { toast.undo(); setToast(null) }}>Undo</button>}</div>}
+    </div>
+  )
+  if (!data.template) return <AppContext.Provider value={app}><Setup />{toastBox}</AppContext.Provider>
 
-  // ── Loading data ──────────────────────────────────────────────────────────
-  if (loading || !data) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <span style={{ fontSize: 14, color: 'var(--c-text-3)' }}>Loading your data…</span>
-      </div>
-    )
-  }
-
-  // ── Onboarding: welcome ───────────────────────────────────────────────────
-  if (!data.preferences?.hasSeenWelcome) {
-    return (
-      <CurrencyProvider initialCurrency={data.preferences?.currency || 'GBP'}>
-        <Welcome
-          onComplete={(selectedCurrency) => {
-            persist({
-              ...data,
-              preferences: { ...(data.preferences || {}), hasSeenWelcome: true, currency: selectedCurrency },
-            })
-          }}
-        />
-      </CurrencyProvider>
-    )
-  }
-
-  // ── Onboarding: setup ─────────────────────────────────────────────────────
-  if (!data.template) {
-    return (
-      <CurrencyProvider initialCurrency={data.preferences?.currency || 'GBP'}>
-        <Setup onComplete={(template) => persist({ ...data, template })} />
-      </CurrencyProvider>
-    )
-  }
-
-  // ── Main app ──────────────────────────────────────────────────────────────
-  function viewCycle(cycleId) {
-    setSelectedCycleId(cycleId)
-    setCurrentScreen('cycleDetail')
-  }
-
-  function deleteCycle(cycleId) {
-    persist({ ...data, cycles: (data.cycles || []).filter(c => c.id !== cycleId) })
-    setCurrentScreen('session')
-  }
-
-  const renderScreen = () => {
-    switch (currentScreen) {
-      case 'session':     return <Session data={data} persist={persist} />
-      case 'debts':       return <DebtTracker data={data} persist={persist} />
-      case 'payslips':    return <Payslips data={data} persist={persist} />
-      case 'annual':      return <AnnualWrap data={data} />
-      case 'patterns':    return <AnnualWrap data={data} defaultTab="patterns" />
-      case 'settings':    return <Settings data={data} persist={persist} toggleTheme={toggleTheme} />
-      case 'about':       return <Welcome revisit onRevisitDone={() => setCurrentScreen('session')} />
-      case 'cycleDetail': {
-        const cycle = (data.cycles || []).find(c => c.id === selectedCycleId)
-        return <CycleDetail cycle={cycle} onBack={() => setCurrentScreen('session')} onDelete={deleteCycle} />
-      }
-      default: return <Session data={data} persist={persist} />
-    }
-  }
-
-  const isDark = data.preferences?.theme === 'dark'
+  const [Screen, title, parent] = SCREENS[route.screen]
+  const isTab = !parent
+  if (isTab) lastTab.current = route.screen
+  const here = isTab ? route.screen : parent === 'progress' ? 'progress' : lastTab.current
 
   return (
-    <ErrorBoundary>
-      <CurrencyProvider initialCurrency={data.preferences?.currency || 'GBP'}>
-        <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', position: 'relative' }}>
-          {/* Mobile overlay */}
-          {sidebarOpen && (
-            <div className="mobile-overlay" onClick={() => setSidebarOpen(false)} />
-          )}
-          <Sidebar
-            data={data}
-            currentScreen={currentScreen}
-            setCurrentScreen={(s) => { setCurrentScreen(s); setSidebarOpen(false) }}
-            viewCycle={(id) => { viewCycle(id); setSidebarOpen(false) }}
-            deleteCycle={deleteCycle}
-            isDark={isDark}
-            toggleTheme={toggleTheme}
-            onSignOut={handleSignOut}
-            sidebarOpen={sidebarOpen}
-          />
-          <main style={{ flex: 1, overflowY: 'auto', minWidth: 0 }}>
-            {/* Mobile header with hamburger */}
-            <div className="mobile-header">
-              <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="3" y1="6" x2="21" y2="6"/>
-                  <line x1="3" y1="12" x2="21" y2="12"/>
-                  <line x1="3" y1="18" x2="21" y2="18"/>
-                </svg>
-                Menu
-              </button>
-              <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--c-text-2)' }}>PayDay</span>
-            </div>
-            {renderScreen()}
-          </main>
-        </div>
-      </CurrencyProvider>
-    </ErrorBoundary>
+    <AppContext.Provider value={app}>
+      <div className="app">
+        {saveState === 'error' && (
+          <div className="offline" role="alert"><span>Your last change hasn't saved yet. Keep this page open.</span><button className="pill" onClick={() => sync.current.flush()}>Try now</button></div>
+        )}
+        <header className="head">
+          <div className="line" style={{ gap: 2 }}>
+            {!isTab && <button className="icon" onClick={route.back} aria-label="Back"><Icon name="back" /></button>}
+            <h1>{title}</h1>
+          </div>
+          {isTab && <button className="icon" style={{ padding: '0 10px' }} onClick={() => route.go('settings')}><Icon name="settings" />Settings</button>}
+        </header>
+        <main ref={mainRef}><Screen key={route.screen + (route.id || '')} /></main>
+        <nav className="tabs" aria-label="Main">
+          <span className="brand">PayDay</span>
+          {TABS.map(([k, label]) => <button key={k} aria-current={here === k ? 'page' : undefined} onClick={() => route.go(k)}><Icon name={k} size={22} />{label}</button>)}
+        </nav>
+      </div>
+      {toastBox}
+    </AppContext.Provider>
   )
 }
