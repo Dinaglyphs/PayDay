@@ -111,3 +111,30 @@ describe('dates and alerts', () => {
     expect(P.guessCategory('Barber')).toBe('Other')
   })
 })
+
+describe('autopilot', () => {
+  const template = { bills: [{ id: 't', name: 'Power', budgeted: 50 }], debts: [] }
+  const past = (...list) => list.map(([actual, status = 'sorted', budgeted = 50], i) => ({ date: `2026-0${9 - i}-01`, bills: [{ id: `x${i}~t`, name: 'Old name', budgeted, actual, status }] }))
+  const one = cycles => P.draftBills(template, cycles)[0]
+  it('says nothing without a pattern', () => {
+    expect(one([])).toMatchObject({ amount: 50, note: null })
+    expect(one(past([60]))).toMatchObject({ amount: 50, note: null })
+    expect(one(past([50], [50], [50]))).toMatchObject({ amount: 50, note: null })
+    expect(one(past([60], [60, 'pending']))).toMatchObject({ amount: 50, note: null })
+  })
+  it('uses what was really paid, and the highest when it varies', () => {
+    expect(one(past([60], [60]))).toMatchObject({ amount: 60, note: { kind: 'steady', other: 50, times: 2 } })
+    expect(one(past([41], [62], [55]))).toMatchObject({ amount: 62, note: { kind: 'varies', low: 41, high: 62 } })
+  })
+  it('keeps money aside for a skipped bill unless told otherwise', () => {
+    expect(one(past([50, 'skipped'], [50, 'skipped']))).toMatchObject({ amount: 50, note: { kind: 'skipped', other: 0 } })
+    expect(one(past([0, 'pending'], [50, 'skipped']))).toMatchObject({ amount: 50, note: { kind: 'skipped', other: 0 } })
+  })
+  it("never overrides a usual amount that was changed since", () => {
+    expect(one(past([40, 'sorted', 40], [40, 'sorted', 40]))).toMatchObject({ amount: 50, note: null })
+  })
+  it('a new payday starts on the drafted amount', () => {
+    const s = P.startSession({ template, paycheck: 100, otherIncome: 0, date: '2026-12-11', newId: () => 'n', cycles: past([60], [60]) })
+    expect(s.bills[0]).toMatchObject({ budgeted: 50, actual: 60, status: 'untouched' })
+  })
+})

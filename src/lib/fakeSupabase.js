@@ -54,7 +54,7 @@ export function createFakeSupabase({ storageKey = null, seed = {}, uid = 'demo-u
     auth: {
       getSession: async () => ({ data: { session } }),
       onAuthStateChange: cb => { listeners.add(cb); return { data: { subscription: { unsubscribe: () => listeners.delete(cb) } } } },
-      signOut: async () => { listeners.forEach(cb => cb('SIGNED_OUT', null)); return { error: null } },
+      signOut: async o => { if (o?.scope !== 'others') listeners.forEach(cb => cb('SIGNED_OUT', null)); return { error: null } },
       resetPasswordForEmail: async () => ({ error: null }),
       signInWithPassword: async () => { listeners.forEach(cb => cb('SIGNED_IN', session)); return { error: null } },
       signUp: async () => ({ error: null }),

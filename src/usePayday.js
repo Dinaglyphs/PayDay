@@ -38,10 +38,15 @@ export function usePayday() {
     }),
     planDebt: (id, amount) => setFlow({ debts: { ...flow?.debts, [id]: amount } }),
     begin: ({ paycheck, otherIncome, next, carried }) => update(d => {
-      const s = P.startSession({ template: d.template, paycheck, otherIncome, date: today, newId: () => crypto.randomUUID() })
+      const s = P.startSession({ template: d.template, paycheck, otherIncome, date: today, cycles: d.cycles, newId: () => crypto.randomUUID() })
       s.bills.push(...carried.map(b => ({ id: crypto.randomUUID(), name: b.name, category: b.category, budgeted: b.actual, actual: b.actual, status: 'untouched' })))
-      return { activeSession: s, preferences: { ...d.preferences, nextPayday: next, flow: { cycleId: s.id, step: 'bills' } } }
+      return { activeSession: s, preferences: { ...d.preferences, nextPayday: next, flow: { cycleId: s.id, step: 'plan' } } }
     }),
+    // Agreeing the plan means every bill still undecided is one to pay later.
+    agree: () => update(d => ({
+      activeSession: { ...d.activeSession, bills: d.activeSession.bills.map(b => P.isDecided(b) ? b : { ...b, status: 'pending' }) },
+      preferences: { ...d.preferences, flow: { ...d.preferences.flow, cycleId: d.activeSession.id, step: 'done' } },
+    })),
     close: () => update(d => ({
       cycles: [{ ...d.activeSession, status: 'closed', closedAt: new Date().toISOString() }, ...(d.cycles || [])],
       activeSession: null, preferences: { ...d.preferences, flow: null },
