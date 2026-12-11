@@ -5,6 +5,7 @@ import BillRow from '../components/BillRow'
 import StartSessionModal from '../components/StartSessionModal'
 import CloseSessionModal from '../components/CloseSessionModal'
 import { useCurrency } from '../context/CurrencyContext'
+import { cycleSummary } from '../lib/money'
 
 const CATEGORIES = ['Housing', 'Utilities', 'Debt repayment', 'Transport', 'Food & living', 'Savings', 'Personal', 'Other']
 
@@ -176,16 +177,15 @@ export default function Session({ data, persist }) {
     )
   }
 
-  const confirmedOut = session.bills.filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const debtPaid = (session.debtPayments || []).reduce((s, p) => s + (parseFloat(p.amountPaid) || 0), 0)
-  const inMotion = session.bills.filter(b => b.status === 'pending').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const remaining = session.totalIncome - confirmedOut - debtPaid - inMotion
+  const summary = cycleSummary(session)
+  const inMotion = summary.pending
+  const remaining = summary.remaining
   const actioned = session.bills.filter(b => b.status !== 'untouched').length
   const progressPct = session.bills.length > 0 ? Math.round((actioned / session.bills.length) * 100) : 0
-  const sortedTotal = session.bills.filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const pendingTotal = session.bills.filter(b => b.status === 'pending').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const skippedTotal = session.bills.filter(b => b.status === 'skipped').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const untouchedTotal = session.bills.filter(b => b.status === 'untouched').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
+  const sortedTotal = summary.billsSorted
+  const pendingTotal = summary.pending
+  const skippedTotal = summary.skipped
+  const untouchedTotal = summary.untouched
 
   return (
     <div className="content-page" style={{ maxWidth: 900 }}>
@@ -243,7 +243,7 @@ export default function Session({ data, persist }) {
 
       <div className="stats-grid-4" style={{ marginBottom: 16 }}>
         <StatCard label="Total income" value={formatCurrency(session.totalIncome)} />
-        <StatCard label="Confirmed out" value={formatCurrency(confirmedOut + debtPaid)} color="var(--c-sorted-text)" />
+        <StatCard label="Confirmed out" value={formatCurrency(summary.confirmedOut)} color="var(--c-sorted-text)" />
         <StatCard label="In motion" value={formatCurrency(inMotion)} color="var(--c-pending-text)" />
         <StatCard label="Remaining" value={formatCurrency(remaining)} color={remaining >= 0 ? 'var(--c-sorted-text)' : 'var(--c-skipped-text)'} />
       </div>
@@ -412,7 +412,7 @@ export default function Session({ data, persist }) {
             { label: 'Pending',     value: pendingTotal,  pillClass: 'pill-pending' },
             { label: 'Skipped',     value: skippedTotal,  pillClass: 'pill-skipped' },
             { label: 'Untouched',   value: untouchedTotal, pillClass: 'pill-untouched' },
-            { label: 'Unallocated', value: remaining - skippedTotal - untouchedTotal, pillClass: 'pill-sorted' },
+            { label: 'Unallocated', value: summary.safeToSpend, pillClass: 'pill-sorted' },
           ].map(row => (
             <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <span className={`status-pill ${row.pillClass}`}>{row.label}</span>

@@ -2,13 +2,12 @@ import React, { useState } from 'react'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js'
 import { Bar } from 'react-chartjs-2'
 import { useCurrency } from '../context/CurrencyContext'
+import { cycleSummary, periodTotals } from '../lib/money'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
 
 function getCycleBalance(cycle) {
-  const out      = cycle.bills.filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const debtPaid = (cycle.debtPayments || []).reduce((s, p) => s + (parseFloat(p.amountPaid) || 0), 0)
-  return cycle.totalIncome - out - debtPaid
+  return cycleSummary(cycle).balance
 }
 
 export default function AnnualWrap({ data, defaultTab = 'annual' }) {
@@ -57,9 +56,10 @@ export default function AnnualWrap({ data, defaultTab = 'annual' }) {
     }
   }
 
-  const totalIn = yearlyCycles.reduce((s, c) => s + c.totalIncome, 0)
-  const totalOut = yearlyCycles.reduce((s, c) => s + c.bills.filter(b => b.status === 'sorted').reduce((ss, b) => ss + (parseFloat(b.actual) || 0), 0), 0)
-  const avgUnallocated = yearlyCycles.length > 0 ? yearlyCycles.reduce((s, c) => s + getCycleBalance(c), 0) / yearlyCycles.length : 0
+  const yearTotals = periodTotals(yearlyCycles)
+  const totalIn = yearTotals.income
+  const totalOut = yearTotals.confirmedOut   // bills + debt payments, consistent with each cycle's balance
+  const avgUnallocated = yearTotals.averageBalance
 
   const balances = yearlyCycles.map(c => ({ cycle: c, balance: getCycleBalance(c) }))
   const best  = balances.length > 0 ? balances.reduce((a, b) => b.balance > a.balance ? b : a) : null

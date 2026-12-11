@@ -9,7 +9,8 @@
     "build:react": "vite build",
     "build": "npm run build:react && electron-builder",
     "preview": "vite preview",
-    "generate-icons": "node scripts/generateIcon.js"
+    "generate-icons": "node scripts/generateIcon.js",
+    "test": "vitest run"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.101.1",
@@ -33,6 +34,7 @@
     "sharp": "^0.34.5",
     "tailwindcss": "^3.3.5",
     "vite": "^5.0.0",
+    "vitest": "^2.1.9",
     "wait-on": "^7.2.0"
   },
   "build": {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useCurrency } from '../context/CurrencyContext'
+import { cycleSummary } from '../lib/money'
 
 export default function CloseSessionModal({ session, template, onConfirm, onClose }) {
   const { formatAmount: formatCurrency, symbol } = useCurrency()
@@ -36,7 +37,7 @@ export default function CloseSessionModal({ session, template, onConfirm, onClos
             <div style={{ borderTop: '0.5px solid var(--c-border)', marginTop: 8, paddingTop: 8, display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ fontSize: 12, color: 'var(--c-text-3)' }}>Total paid toward debts</span>
               <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-sorted-text)' }}>
-                {formatCurrency(payments.reduce((s, p) => s + p.amountPaid, 0))}
+                {formatCurrency(cycleSummary({ debtPayments: payments }).debtPaid)}
               </span>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useCurrency } from '../context/CurrencyContext'
+import { cycleSummary } from '../lib/money'
 
 function formatDate(dateStr) {
   const d = new Date(dateStr)
@@ -7,11 +8,7 @@ function formatDate(dateStr) {
 }
 
 function getCycleEndBalance(cycle) {
-  const totalOut = (cycle.bills || [])
-    .filter(b => b.status === 'sorted')
-    .reduce((sum, b) => sum + (parseFloat(b.actual) || 0), 0)
-  const debtPaid = (cycle.debtPayments || []).reduce((s, p) => s + (parseFloat(p.amountPaid) || 0), 0)
-  return cycle.totalIncome - totalOut - debtPaid
+  return cycleSummary(cycle).balance
 }
 
 export default function Sidebar({ data, currentScreen, setCurrentScreen, viewCycle, deleteCycle, isDark, toggleTheme, onSignOut, sidebarOpen }) {

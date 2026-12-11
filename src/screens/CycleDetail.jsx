@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useCurrency } from '../context/CurrencyContext'
 import { exportXlsx } from '../lib/exportXlsx'
 import { exportPdf }  from '../lib/exportPdf'
+import { cycleSummary } from '../lib/money'
 
 const STATUS_ORDER = ['sorted', 'pending', 'skipped', 'untouched']
 
@@ -24,17 +25,17 @@ export default function CycleDetail({ cycle, onBack, onDelete }) {
     (a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status)
   )
 
-  const billsConfirmedOut = bills.filter(b => b.status === 'sorted').reduce((s, b) => s + (parseFloat(b.actual) || 0), 0)
-  const pendingTotal      = bills.filter(b => b.status === 'pending').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-  const skippedTotal      = bills.filter(b => b.status === 'skipped').reduce((s, b) => s + (parseFloat(b.budgeted) || 0), 0)
-
   const payments  = cycle.debtPayments  || []
   const snapshots = cycle.debtSnapshots || []
 
-  const debtPaid     = payments.reduce((s, p) => s + (parseFloat(p.amountPaid) || 0), 0)
-  const confirmedOut = billsConfirmedOut + debtPaid
-  const remaining    = (cycle.totalIncome || 0) - confirmedOut - pendingTotal
-  const unallocated  = remaining - skippedTotal
+  const summary           = cycleSummary(cycle)
+  const billsConfirmedOut = summary.billsSorted
+  const pendingTotal      = summary.pending
+  const skippedTotal      = summary.skipped
+  const debtPaid          = summary.debtPaid
+  const confirmedOut      = summary.confirmedOut
+  const remaining         = summary.remaining
+  const unallocated       = summary.unallocated
 
   const isExporting = exportXlsxState === 'loading' || exportPdfState === 'loading'
 
