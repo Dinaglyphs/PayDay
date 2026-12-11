@@ -15,6 +15,9 @@ export default function Settings({ data, persist, toggleTheme }) {
   const [deleteAccountError, setDeleteAccountError] = useState(null)
   const [newBill, setNewBill] = useState({ name: '', budgeted: '', category: 'Housing' })
   const [newDebt, setNewDebt] = useState({ name: '', type: 'Credit card', startingBalance: '' })
+  // Local string buffers for decimal-typed inputs (otherwise parseFloat strips the trailing dot)
+  const [editingBillAmount, setEditingBillAmount] = useState({})
+  const [editingDebtBalance, setEditingDebtBalance] = useState({})
 
   const isDark = data.preferences?.theme === 'dark'
 
@@ -122,8 +125,14 @@ export default function Settings({ data, persist, toggleTheme }) {
               <select value={bill.category} onChange={e => updateBill(bill.id, 'category', e.target.value)} className="settings-col-cat">
                 {CATEGORIES.map(c => <option key={c}>{c}</option>)}
               </select>
-              <input type="text" inputMode="decimal" value={bill.budgeted}
-                onChange={e => { if (/^\d*\.?\d*$/.test(e.target.value) || e.target.value === '') updateBill(bill.id, 'budgeted', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0) }}
+              <input type="text" inputMode="decimal"
+                value={editingBillAmount[bill.id] !== undefined ? editingBillAmount[bill.id] : bill.budgeted}
+                onChange={e => { if (/^\d*\.?\d*$/.test(e.target.value) || e.target.value === '') setEditingBillAmount(p => ({ ...p, [bill.id]: e.target.value })) }}
+                onBlur={e => {
+                  const val = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
+                  updateBill(bill.id, 'budgeted', val)
+                  setEditingBillAmount(p => { const n = { ...p }; delete n[bill.id]; return n })
+                }}
                 className="settings-col-amount" style={{ ...inp, textAlign: 'right' }} />
               <button onClick={() => setDeleteConfirm({ ...bill, _type: 'bill' })} className="btn-danger settings-col-del" style={{ padding: '4px 8px', fontSize: 12 }}>Del</button>
             </div>
@@ -153,8 +162,14 @@ export default function Settings({ data, persist, toggleTheme }) {
               <select value={debt.type} onChange={e => updateDebt(debt.id, 'type', e.target.value)} className="settings-col-cat">
                 {DEBT_TYPES.map(t => <option key={t}>{t}</option>)}
               </select>
-              <input type="text" inputMode="decimal" value={debt.startingBalance}
-                onChange={e => { if (/^\d*\.?\d*$/.test(e.target.value) || e.target.value === '') updateDebt(debt.id, 'startingBalance', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0) }}
+              <input type="text" inputMode="decimal"
+                value={editingDebtBalance[debt.id] !== undefined ? editingDebtBalance[debt.id] : debt.startingBalance}
+                onChange={e => { if (/^\d*\.?\d*$/.test(e.target.value) || e.target.value === '') setEditingDebtBalance(p => ({ ...p, [debt.id]: e.target.value })) }}
+                onBlur={e => {
+                  const val = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
+                  updateDebt(debt.id, 'startingBalance', val)
+                  setEditingDebtBalance(p => { const n = { ...p }; delete n[debt.id]; return n })
+                }}
                 className="settings-col-amount" style={{ ...inp, textAlign: 'right' }} />
               <button onClick={() => setDeleteConfirm({ ...debt, _type: 'debt' })} className="btn-danger settings-col-del" style={{ padding: '4px 8px', fontSize: 12 }}>Del</button>
             </div>

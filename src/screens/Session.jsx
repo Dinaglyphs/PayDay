@@ -42,7 +42,9 @@ export default function Session({ data, persist }) {
       id: uuidv4(),
       date: new Date().toISOString().split('T')[0],
       paycheck, otherIncome, totalIncome: paycheck + otherIncome,
-      bills: template.bills.map(b => ({ ...b, actual: b.budgeted, status: 'untouched' })),
+      // Give each bill a fresh UUID so cycles don't share bill rows in the DB.
+      // Keep templateId so we can find the matching template bill for budget edits.
+      bills: template.bills.map(b => ({ ...b, id: uuidv4(), templateId: b.id, actual: b.budgeted, status: 'untouched' })),
       debtSnapshots: template.debts.map(d => ({ id: d.id, name: d.name, balance: d.startingBalance })),
       debtPayments: []
     }
@@ -116,8 +118,14 @@ export default function Session({ data, persist }) {
     persist({ ...data, activeSession: { ...session, bills: session.bills.map(b => b.id === billId ? { ...b, actual } : b) } })
   }
 
-  function updateTemplateAmount(billId, amount) {
-    persist({ ...data, template: { ...template, bills: template.bills.map(b => b.id === billId ? { ...b, budgeted: amount } : b) } })
+  function updateTemplateAmount(bill, amount) {
+    // Session bills get fresh ids; match the template by templateId, then id, then name
+    // (templateId isn't stored in the cloud DB, so it is lost after a reload).
+    const match = template.bills.find(b => b.id === bill.templateId)
+      || template.bills.find(b => b.id === bill.id)
+      || template.bills.find(b => b.name === bill.name)
+    if (!match) return
+    persist({ ...data, template: { ...template, bills: template.bills.map(b => b.id === match.id ? { ...b, budgeted: amount } : b) } })
   }
 
   function addSessionBill() {
@@ -265,7 +273,7 @@ export default function Session({ data, persist }) {
             key={bill.id} bill={bill} isSessionOnly={bill.sessionOnly}
             onStatusChange={status => updateBillStatus(bill.id, status)}
             onActualChange={actual => updateBillActual(bill.id, actual)}
-            onUpdateTemplate={bill.sessionOnly ? null : amount => updateTemplateAmount(bill.id, amount)}
+            onUpdateTemplate={bill.sessionOnly ? null : amount => updateTemplateAmount(bill, amount)}
           />
         ))}
 
