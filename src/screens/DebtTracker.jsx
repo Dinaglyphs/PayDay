@@ -34,12 +34,37 @@ export default function DebtTracker({ data, persist }) {
   const [deleteConfirm, setDeleteConfirm] = useState(null)
   const [editingBalance, setEditingBalance] = useState({})
 
-  const totalOutstanding = debts.reduce((s, d) => s + (parseFloat(d.startingBalance) || 0), 0)
-  const totalPaid = debts.reduce((s, d) => {
-    const orig = parseFloat(d.originalBalance ?? d.startingBalance) || 0
-    const current = parseFloat(d.startingBalance) || 0
-    return s + Math.max(0, orig - current)
-  }, 0)
+  const closedCycles = data.cycles || []
+  const activeSession = data.activeSession
+
+  // Compute "total paid" for a debt from actual cycle payment history,
+  // not from (original − current) which would treat manual edits as payments.
+  function paidFromHistory(debtId) {
+    let sum = 0
+    for (const cycle of closedCycles) {
+      for (const p of (cycle.debtPayments || [])) {
+        if (p.debtId === debtId) sum += parseFloat(p.amountPaid) || 0
+      }
+    }
+    for (const p of (activeSession?.debtPayments || [])) {
+      if (p.debtId === debtId) sum += parseFloat(p.amountPaid) || 0
+    }
+    return sum
+  }
+
+  // Current balance = whatever the user has in settings (startingBalance),
+  // EXCEPT when payments through cycles exceed the original balance — in that
+  // case the debt is considered cleared and current goes to 0.
+  function currentBalanceOf(debt) {
+    const settings = parseFloat(debt.startingBalance) || 0
+    const original = parseFloat(debt.originalBalance ?? debt.startingBalance) || 0
+    const paid = paidFromHistory(debt.id)
+    if (paid > original) return 0
+    return settings
+  }
+
+  const totalOutstanding = debts.reduce((s, d) => s + currentBalanceOf(d), 0)
+  const totalPaid = debts.reduce((s, d) => s + paidFromHistory(d.id), 0)
 
   function updateDebt(id, field, value) {
     const updated = { ...template, debts: template.debts.map(d => d.id === id ? { ...d, [field]: value } : d) }
@@ -68,7 +93,7 @@ export default function DebtTracker({ data, persist }) {
     setDeleteConfirm(null)
   }
 
-  const cycles = data.cycles || []
+  const cycles = closedCycles
 
   return (
     <div className="content-page" style={{ maxWidth: 800 }}>
@@ -109,11 +134,11 @@ export default function DebtTracker({ data, persist }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {debts.map(debt => {
           const originalBalance = parseFloat(debt.originalBalance ?? debt.startingBalance) || 0
-          const currentBalance = parseFloat(debt.startingBalance) || 0
-          const paid = Math.max(0, originalBalance - currentBalance)
+          const paid = paidFromHistory(debt.id)
+          const currentBalance = currentBalanceOf(debt)
           const pct = originalBalance > 0 ? Math.max(0, Math.min(100, (paid / originalBalance) * 100)) : 0
           const projection = getProjection(debt, cycles)
-          const balVal = editingBalance[debt.id] !== undefined ? editingBalance[debt.id] : debt.startingBalance
+          const balVal = editingBalance[debt.id] !== undefined ? editingBalance[debt.id] : currentBalance
 
           return (
             <div key={debt.id} className="glass-card" style={{ padding: '18px 20px' }}>
@@ -136,8 +161,17 @@ export default function DebtTracker({ data, persist }) {
                           }
                         }}
                         onBlur={e => {
-                          const val = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
-                          updateDebt(debt.id, 'startingBalance', val)
+                          const newCurrent = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
+                          // Editing current balance is a correction: bump originalBalance so
+                          // (newOriginal − paid = newCurrent) stays true, preserving paid history.
+                          const newOriginal = newCurrent + paid
+                          const updated = {
+                            ...template,
+                            debts: template.debts.map(d => d.id === debt.id
+                              ? { ...d, startingBalance: newCurrent, originalBalance: newOriginal }
+                              : d)
+                          }
+                          persist({ ...data, template: updated })
                           setEditingBalance(prev => { const n = { ...prev }; delete n[debt.id]; return n })
                         }}
                         style={{
