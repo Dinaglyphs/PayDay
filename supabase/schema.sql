@@ -1,6 +1,8 @@
 -- ============================================================
 -- PayDay by Dinaglyphs — Supabase Schema
 -- Run this in: Supabase Dashboard → SQL Editor → New query
+-- A new project needs all three, in this order: schema.sql, migration.sql, public-ready.sql
+-- public-ready.sql was run on the live project on 2026-12-11.
 -- ============================================================
 
 -- ── Tables ────────────────────────────────────────────────────────────────────

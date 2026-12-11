@@ -3,7 +3,7 @@ import { useApp, Money, Seg, Bar, Totals, AddForm, CategorySelect, niceDate } fr
 import { usePayday } from '../usePayday'
 import { Hero } from './Now'
 import { toPence, fromPence } from '../lib/money'
-import { addMonth, guessCategory, isDecided, leftovers, templateBillFor } from '../lib/payday'
+import { addMonth, draftBills, guessCategory, isDecided, leftovers, templateBillFor } from '../lib/payday'
 
 const STATUS = { untouched: 'Not decided yet', sorted: 'Paid', pending: 'Paying later', skipped: 'Skipped, money kept aside' }
 const top = () => document.querySelector('main')?.scrollTo(0, 0)
@@ -24,7 +24,7 @@ function Income({ p }) {
     if (p.session) {
       p.editSession(s => ({ ...s, paycheck: pay || 0, otherIncome: other || 0, totalIncome: total }))
       setPrefs({ nextPayday: next })
-      p.setFlow({ step: 'bills' })
+      p.setFlow({ step: 'plan' })
     } else {
       const from = niceDate(last?.date, { day: 'numeric', month: 'short' })
       p.begin({
@@ -61,7 +61,53 @@ function Income({ p }) {
         </section>
       )}
       {next <= first && <p className="bad small">Choose a next payday after {niceDate(first)}.</p>}
-      <button className="pri" disabled={total <= 0 || !(next > first)} onClick={submit}>Next: your bills</button>
+      <button className="pri" disabled={total <= 0 || !(next > first)} onClick={submit}>{p.session ? 'See the plan' : 'Draft my plan'}</button>
+    </div>
+  )
+}
+
+const why = (n, fmt) => n.kind === 'skipped' ? 'You left it out the last 2 times.'
+  : n.kind === 'steady' ? `You paid ${fmt(n.high)} the last ${n.times} times, not your usual ${fmt(n.other)}.`
+    : `It's been between ${fmt(n.low)} and ${fmt(n.high)} lately. This uses the highest, to be safe.`
+
+/** The whole payday, filled in from what's usual and what really happened lately. */
+function Plan({ p }) {
+  const { fmt } = useApp()
+  const { bills } = p.session
+  const notes = draftBills(p.template, p.cycles).filter(d => d.note)
+    .map(d => ({ ...d, mine: bills.find(b => templateBillFor(b, p.template)?.id === d.bill.id && !isDecided(b)) })).filter(d => d.mine)
+  const flagged = new Set(notes.map(d => d.mine.id))
+  const rest = bills.filter(b => !flagged.has(b.id))
+  const debts = p.debts.filter(d => d.paid || d.planned)
+  const to = step => { p.setFlow({ step }); top() }
+  return (
+    <div className="stack">
+      <h2 className="big">Your plan is drafted</h2>
+      <Hero p={p} />
+      {notes.length > 0 && (
+        <section className="stack s10">
+          <h2 className="label">Worth a look</h2>
+          {notes.map(({ bill, amount, note, mine }) => (
+            <div className="card stack s10" key={bill.id}>
+              <div className="line"><strong>{bill.name}</strong><span className="num strong">{fmt(mine.actual)}</span></div>
+              <p className="mute small">{why(note, fmt)}</p>
+              <Seg options={[['draft', note.kind === 'skipped' ? `Keep ${fmt(amount)}` : `Use ${fmt(amount)}`], ['other', note.kind === 'skipped' ? 'Leave it out' : `Use ${fmt(note.other)}`]]}
+                value={same(mine.actual, amount) ? 'draft' : same(mine.actual, note.other) ? 'other' : null}
+                onChange={k => p.setBill(mine.id, { actual: k === 'draft' ? amount : note.other })} />
+            </div>
+          ))}
+        </section>
+      )}
+      {rest.length + debts.length > 0 && (
+        <section className="tight">
+          <h2 className="label">{notes.length ? 'Everything else' : 'Set aside'}</h2>
+          {rest.map(b => <div className="item" key={b.id}><span className="grow">{b.name}</span><span className="num strong">{fmt(b.actual)}</span></div>)}
+          {debts.map(d => <div className="item" key={d.debt.id}><div className="grow"><div>{d.debt.name}</div><div className="mute tiny">Debt payment</div></div><span className="num strong">{fmt(d.paid || d.planned)}</span></div>)}
+        </section>
+      )}
+      <button className="pri" onClick={() => { p.agree(); top() }}>Looks right</button>
+      <button className="sec" onClick={() => to('bills')}>Check each bill</button>
+      <button className="qui" onClick={() => to('income')}>Back to income</button>
     </div>
   )
 }
@@ -107,7 +153,7 @@ function OneBill({ p, idx, setIdx, finish }) {
         <button className="sec" onClick={() => decide('skipped')}>Skip this time</button>
       </div>
       <div className="line">
-        <button className="qui" onClick={() => { if (idx) setIdx(idx - 1); else p.setFlow({ step: 'income' }); top() }}>Back</button>
+        <button className="qui" onClick={() => { if (idx) setIdx(idx - 1); else p.setFlow({ step: 'plan' }); top() }}>Back</button>
         <span className="mute small">{p.money.safe < 0 ? `Short by ${fmt(-p.money.safe)}` : `Safe to spend ${fmt(p.money.safe)}`}</span>
       </div>
     </>
@@ -213,16 +259,17 @@ export default function Payday() {
   const idx = Math.min(at ?? Math.max(0, bills.findIndex(b => !isDecided(b))), Math.max(0, n - 1))
   const showAll = view === 'all' || !n
   const finish = () => { setAt(null); p.setFlow({ step: p.template.debts.length ? 'debts' : 'done' }); top() }
-  const label = { income: 'Income', bills: showAll ? `${n} ${n === 1 ? 'bill' : 'bills'}` : `Bill ${idx + 1} of ${n}`, debts: 'Debts', done: 'Finished' }[p.step]
-  const pos = { income: 0, bills: 1 + idx, debts: 1 + n, done: 2 + n }[p.step]
+  const label = { income: 'Income', plan: 'Plan', bills: showAll ? `${n} ${n === 1 ? 'bill' : 'bills'}` : `Bill ${idx + 1} of ${n}`, debts: 'Debts', done: 'Finished' }[p.step]
+  const pos = { income: 0, plan: 1, bills: 2 + idx, debts: 2 + n, done: 3 + n }[p.step]
 
   return (
     <div className="stack">
       <div className="stack s8">
         <div className="line small mute"><span>{niceDate(p.session?.date || p.today)}</span><span>{label}</span></div>
-        <Bar thin value={pos / (n + 2) * 100} />
+        <Bar thin value={pos / (n + 3) * 100} />
       </div>
       {p.step === 'income' && <Income key={p.session?.id || 'new'} p={p} />}
+      {p.step === 'plan' && <Plan p={p} />}
       {p.step === 'bills' && (
         <>
           {n > 0 && <Seg options={[['one', 'One at a time'], ['all', 'All bills']]} value={view} onChange={setView} />}

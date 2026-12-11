@@ -1,19 +1,22 @@
 import React, { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, linkFailed } from '../lib/supabase'
 
 const COPY = {
   signin: { title: 'Sign in', button: 'Sign in' },
   signup: { title: 'Create your account', button: 'Create account', done: ['Check your email', 'We sent you a link. Open it to confirm your account, then sign in.'] },
   forgot: { title: 'Reset your password', button: 'Send reset link', done: ['Check your email', "If that address has an account, a reset link is on its way."] },
 }
-const plain = msg => /failed to fetch|network/i.test(msg) ? "Can't reach the server. Check your connection and try again in a minute." : msg
+const plain = msg => /failed to fetch|network/i.test(msg) ? "Can't reach the server. Check your connection and try again in a minute."
+  : /invalid login/i.test(msg) ? "That email and password don't match an account."
+    : /already registered/i.test(msg) ? 'That email already has an account. Sign in, or use Forgot password.'
+      : /rate limit/i.test(msg) ? 'Too many tries just now. Wait an hour, then try again.' : msg
 
-export default function Auth() {
+export default function Auth({ onPrivacy }) {
   const [mode, setMode] = useState('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [state, setState] = useState('idle')   // idle | busy | done
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(linkFailed ? 'That link has expired or was already used. Ask for a new one with Forgot password.' : null)
   const copy = COPY[mode]
   const switchTo = m => { setMode(m); setState('idle'); setError(null) }
 
@@ -39,7 +42,7 @@ export default function Auth() {
         <form className="card stack" onSubmit={submit}>
           <h1 className="strong" style={{ fontSize: 18 }}>{copy.title}</h1>
           <label className="stack s8 small mid">Email<input className="txt" type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
-          {mode !== 'forgot' && <label className="stack s8 small mid">Password<input className="txt" type="password" required minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} />{mode === 'signup' && <span className="mute tiny">At least 8 characters</span>}</label>}
+          {mode !== 'forgot' && <label className="stack s8 small mid">Password<input className="txt" type="password" required minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} />{mode === 'signup' && <span className="mute tiny">At least 8 characters. Check your email is spelled right, as it's the only way back in if you forget this.</span>}</label>}
           {error && <p className="bad small" role="alert">{error}</p>}
           <button className="pri" disabled={state === 'busy'}>{state === 'busy' ? 'One moment' : copy.button}</button>
         </form>
@@ -47,6 +50,7 @@ export default function Auth() {
       <div className="line" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
         {mode !== 'signin' ? <button className="qui acc" onClick={() => switchTo('signin')}>I have an account</button>
           : <><button className="qui acc" onClick={() => switchTo('signup')}>Create an account</button><button className="qui" onClick={() => switchTo('forgot')}>Forgot password</button></>}
+        <button className="qui" onClick={onPrivacy}>Privacy</button>
       </div>
     </div>
   )

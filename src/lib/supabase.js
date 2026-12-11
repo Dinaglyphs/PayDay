@@ -9,6 +9,11 @@ if (!demo && (!url || !key)) {
   throw new Error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY in environment variables.')
 }
 
+// What an emailed link says about itself. Read before Supabase tidies the address.
+const landing = new URLSearchParams(typeof location === 'undefined' ? '' : location.hash.slice(1))
+export const cameToReset = landing.get('type') === 'recovery' && landing.has('access_token')
+export const linkFailed = landing.has('error_code') || landing.has('error_description')
+
 export const supabase = demo ? createFakeSupabase({ storageKey: 'payday-demo' }) : createClient(url, key)
 
 if (demo) window.paydayDemo = supabase.control   // lets us rehearse a lost connection

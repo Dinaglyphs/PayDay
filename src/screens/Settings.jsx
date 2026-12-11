@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
 import { useApp, Money, Seg, NavRow, AddForm, CategorySelect } from '../ui'
-import { supabase } from '../lib/supabase'
 import { deleteAccount, deleteCloudSlip } from '../store/dataStore'
 import { clearSlips } from '../lib/slips'
 import { currencyName, searchCurrencies, symbolOf } from '../lib/currency'
@@ -17,10 +16,6 @@ export function Settings() {
 
   async function everything() {
     try { (await import('../lib/exportXlsx')).exportEverything(data, symbol) } catch (e) { console.error(e); say("That file couldn't be made. Try again") }
-  }
-  async function newPassword() {
-    const { error } = await supabase.auth.resetPasswordForEmail(user.email, { redirectTo: window.location.origin })
-    say(error ? "The email didn't send. Try again in a minute" : 'Check your email for a link to set a new password')
   }
   async function remove() {
     setStep('busy')
@@ -55,7 +50,7 @@ export function Settings() {
       </Group>
       <Group title="Account">
         <div className="list">
-          <NavRow label="Change password" onClick={newPassword} />
+          <NavRow label="Change password" onClick={() => go('password')} />
           <NavRow label="About PayDay" onClick={() => go('about')} />
           <NavRow label="Sign out" onClick={signOut} />
           <button className="row bad" onClick={() => setStep(step === 'ask' ? 'idle' : 'ask')} disabled={step === 'busy'}><span>Delete account</span></button>
@@ -213,11 +208,13 @@ export function Debts() {
 }
 
 export function About() {
+  const { go } = useApp()
   return (
     <div className="stack">
       <h2 className="big">Know what's yours to spend</h2>
       <p>On payday, PayDay takes what came in, sets aside your bills and debt payments, and shows you what's left until the next one.</p>
       <p className="mute">It never connects to your bank. You type the amounts, and other PayDay users can't see them. New payslips stay on your own device.</p>
+      <div className="list"><NavRow label="Privacy" onClick={() => go('privacy')} /></div>
       <p className="mute small">Made by Opeyemi Daniel Abatan, Dinaglyphs.</p>
     </div>
   )

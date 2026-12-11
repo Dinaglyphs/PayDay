@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { supabase } from './lib/supabase'
+import { supabase, cameToReset } from './lib/supabase'
 import { makeMoney } from './lib/currency'
 import { loadData, saveChanges } from './store/dataStore'
 import { createSync } from './store/sync'
 import { AppContext, Icon } from './ui'
 import Auth from './screens/Auth'
-import ResetPassword from './screens/ResetPassword'
+import ResetPassword, { ChangePassword } from './screens/ResetPassword'
+import Privacy from './screens/Privacy'
 import Setup from './screens/Setup'
 import Now from './screens/Now'
 import Payday from './screens/Payday'
@@ -19,6 +20,7 @@ const SCREENS = {
   past: [PastPayday, 'Past payday', 'progress'], year: [YearView, 'Your year', 'progress'], payslips: [Payslips, 'Payslips', 'progress'],
   settings: [Settings, 'Settings', 'now'], currency: [Currency, 'Currency', 'settings'], bills: [RegularBills, 'Regular bills', 'settings'],
   debts: [Debts, 'Debts', 'settings'], about: [About, 'About', 'settings'],
+  password: [ChangePassword, 'Change password', 'settings'], privacy: [Privacy, 'Privacy', 'about'],
 }
 
 // Screens live in the address (#/progress) so the phone's back button works.
@@ -48,7 +50,7 @@ const Solo = ({ children }) => <div className="solo mid-page">{children}</div>
 
 export default function App() {
   const [user, setUser] = useState(undefined)      // undefined = checking, null = signed out
-  const [recovery, setRecovery] = useState(false)
+  const [recovery, setRecovery] = useState(cameToReset)
   const [data, setData] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [saveState, setSaveState] = useState('saved')
@@ -132,7 +134,13 @@ export default function App() {
 
   if (recovery) return <ResetPassword onDone={() => setRecovery(false)} />
   if (user === undefined) return <Solo><p className="mute">Loading</p></Solo>
-  if (!user) return <Auth />
+  if (!user && route.screen === 'privacy') return (
+    <div className="solo">
+      <div className="line" style={{ gap: 2, justifyContent: 'flex-start' }}><button className="icon" onClick={route.back} aria-label="Back"><Icon name="back" /></button><h1 className="big">Privacy</h1></div>
+      <Privacy />
+    </div>
+  )
+  if (!user) return <Auth onPrivacy={() => route.go('privacy')} />
   if (loadError) return (
     <Solo>
       <h1 className="big">Can't reach your data</h1>

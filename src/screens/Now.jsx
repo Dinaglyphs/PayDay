@@ -48,7 +48,7 @@ function NothingOpen({ last }) {
     <div className="stack">
       <div className="card stack s10">
         <h2 className="big">Been paid?</h2>
-        <p className="mute">Put in what came in, check your bills, and see what's yours to spend.</p>
+        <p className="mute">Put in what came in and your plan is drafted for you. Check it, and see what's yours to spend.</p>
         <button className="pri" onClick={() => go('payday')}>Plan this payday</button>
       </div>
       {last && (

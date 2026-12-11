@@ -47,13 +47,14 @@ export function templateBillFor(bill, template) {
 export const isDecided = b => b.status !== 'untouched'
 export const isUnpaid = b => b.status !== 'sorted'
 
-export function startSession({ template, paycheck, otherIncome, date, newId }) {
+export function startSession({ template, paycheck, otherIncome, date, newId, cycles = [] }) {
+  const draft = new Map(draftBills(template, cycles).map(d => [d.bill.id, d.amount]))
   return {
     id: newId(), date, status: 'open',
     paycheck, otherIncome, totalIncome: fromPence(toPence(paycheck) + toPence(otherIncome)),
     bills: (template.bills || []).map(b => ({
       id: `${newId()}~${b.id}`, name: b.name, category: b.category,
-      budgeted: b.budgeted, actual: b.budgeted, status: 'untouched',
+      budgeted: b.budgeted, actual: draft.get(b.id), status: 'untouched',
     })),
     debtSnapshots: (template.debts || []).map(d => ({ id: d.id, name: d.name, balance: d.startingBalance })),
     debtPayments: [],
@@ -63,6 +64,28 @@ export function startSession({ template, paycheck, otherIncome, date, newId }) {
 /** Bills left unpaid when the last payday closed. The person decides whether to bring them over. */
 export function leftovers(lastCycle) {
   return (lastCycle?.bills || []).filter(b => isUnpaid(b) && toPence(b.actual ?? b.budgeted) > 0)
+}
+
+// ── Autopilot ────────────────────────────────────────────────────────────────
+/**
+ * Suggest an amount for each regular bill from what really happened lately.
+ * Only speaks up when the last few paydays disagree with the usual amount, and
+ * never overrides a usual amount the person has changed since.
+ */
+export function draftBills(template, cycles) {
+  const recent = sortCycles(cycles).slice(0, 3)
+  return (template?.bills || []).map(bill => {
+    const past = recent.map(c => c.bills.find(b => templateBillFor(b, template)?.id === bill.id)).filter(Boolean)
+    const usual = bill.budgeted, plain = { bill, amount: usual, note: null }
+    if (past.length < 2 || toPence(past[0].budgeted) !== toPence(usual)) return plain
+    const leftOut = b => b.status === 'skipped' || toPence(b.actual) === 0
+    if (leftOut(past[0]) && leftOut(past[1])) return { ...plain, note: { kind: 'skipped', other: 0 } }
+    const paid = past.filter(b => b.status === 'sorted' && toPence(b.actual) > 0).map(b => b.actual)
+    if (paid.length < 2) return plain
+    const low = Math.min(...paid), high = Math.max(...paid)
+    if (toPence(high) === toPence(usual)) return plain
+    return { bill, amount: high, note: { kind: toPence(low) === toPence(high) ? 'steady' : 'varies', other: usual, low, high, times: paid.length } }
+  })
 }
 
 export const sortCycles = cycles => [...(cycles || [])].sort((a, b) =>
