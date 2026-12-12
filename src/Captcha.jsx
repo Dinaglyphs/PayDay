@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react'
 
 // Cloudflare Turnstile. The site key is public by design; the secret one lives only in Supabase.
 // Left blank, the check is off and the sign-in form works without it.
-const LIVE_SITE_KEY = ''
+const LIVE_SITE_KEY = '0x4AAAAAAGrjug-p64dqBTyp'
 export const SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || LIVE_SITE_KEY
 
 const SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
