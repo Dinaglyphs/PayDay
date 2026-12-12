@@ -19,7 +19,7 @@ export default function Privacy() {
       </Part>
       <Part title="Why, and who else handles it">
         <p>Your details are used only to run PayDay for you. They aren't sold or used for adverts, and there are no tracking cookies. The app stores your sign-in in your browser so you stay signed in.</p>
-        <p>Two companies run the technology: Supabase keeps the database, in Ireland, and Vercel delivers the app to your browser. Like most web services, they log technical details such as your IP address. They may handle some of that outside the UK.</p>
+        <p>Two companies run most of the technology: Supabase keeps the database, in Ireland, and Vercel delivers the app to your browser. A third, Cloudflare, checks that whoever signs in is a person and not a bot. Like most web services, they log technical details such as your IP address. They may handle some of that outside the UK.</p>
         <p>Opeyemi looks after the database, so can technically open it, and would only do so to fix a problem or if the law required it.</p>
       </Part>
       <Part title="How long it's kept">
