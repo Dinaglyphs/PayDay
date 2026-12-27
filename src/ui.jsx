@@ -18,7 +18,7 @@ export const Icon = ({ name, size = 20 }) => (
 )
 
 /** Amount box. Keeps exactly what is being typed, and reports a number. */
-export function Money({ value, onChange, label, width = 124, huge, id }) {
+export function Money({ value, onChange, label, width = 124, huge, id, invalid, describedBy }) {
   const { symbol } = useApp()
   const [draft, setDraft] = useState(null)
   const shown = value == null || value === '' ? '' : Number(value).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/(,\d{3})\.00$/, '$1')
@@ -29,11 +29,13 @@ export function Money({ value, onChange, label, width = 124, huge, id }) {
       <span className="num sym" aria-hidden="true">{symbol}</span>
       <input
         id={id} className="num" type="text" inputMode="decimal" aria-label={label} autoComplete="off" style={fit} value={text}
+        aria-invalid={invalid || undefined} aria-describedby={describedBy}
         onFocus={e => { setDraft(shown.replace(/,/g, '')); const el = e.target; requestAnimationFrame(() => el.select()) }}
         onBlur={() => setDraft(null)}
         onKeyDown={e => e.key === 'Enter' && e.target.blur()}
         onChange={e => {
-          const v = e.target.value.replace(/[,\s]/g, '')
+          // Pasted "£45.50" or "45.50 GBP" keeps only the figure. A minus sign is still refused.
+          const v = e.target.value.replace(/[^\d.-]/g, '')
           if (!/^\d{0,10}\.?\d{0,2}$/.test(v)) return
           setDraft(v); onChange(v === '' || v === '.' ? 0 : parseFloat(v))
         }}
@@ -61,24 +63,37 @@ export function CategorySelect({ value, onChange, label = 'Category' }) {
 
 /** Name + amount form, with an optional extra choice such as a category. */
 export function AddForm({ title, button, amountLabel, onAdd, choice }) {
-  const { say } = useApp()
+  const { symbol } = useApp()
   const [name, setName] = useState('')
   const [amount, setAmount] = useState(null)
   const [picked, setPicked] = useState(null)
+  const [err, setErr] = useState({})
   const extra = picked ?? choice?.guess(name)
   const id = useId()
+  // Errors sit under the fields they're about, and focus goes to the first one to fix.
   return (
-    <form className="card stack s10" onSubmit={e => {
+    <form className="card stack s10" noValidate onSubmit={e => {
       e.preventDefault()
-      if (!name.trim() || !amount) return say('Give it a name and an amount first')
+      const bad = { ...(!name.trim() && { name: 'Give it a name, like Gym.' }), ...(!(amount > 0) && { amount: `Enter an amount above ${symbol}0.` }) }
+      setErr(bad)
+      if (bad.name) return document.getElementById(id)?.focus()
+      if (bad.amount) return document.getElementById(`${id}-amount`)?.focus()
       onAdd(name.trim(), amount, extra)
       setName(''); setAmount(null); setPicked(null)
     }}>
       <label className="strong small" htmlFor={id}>{title}</label>
       <div className="line" style={{ gap: 8 }}>
-        <input id={id} className="txt grow" placeholder="Name" value={name} maxLength={60} onChange={e => setName(e.target.value)} />
-        <Money value={amount} onChange={setAmount} label={amountLabel} />
+        <input id={id} className="txt grow" placeholder="Name" value={name} maxLength={60} aria-invalid={err.name ? true : undefined} aria-describedby={err.name ? `${id}-name-err` : undefined}
+          onChange={e => { setName(e.target.value); if (err.name) setErr(x => ({ ...x, name: null })) }} />
+        <Money id={`${id}-amount`} value={amount} label={amountLabel} invalid={!!err.amount} describedBy={err.amount ? `${id}-amount-err` : undefined}
+          onChange={v => { setAmount(v); if (err.amount && v > 0) setErr(x => ({ ...x, amount: null })) }} />
       </div>
+      {(err.name || err.amount) && (
+        <p className="bad small">
+          {err.name && <span id={`${id}-name-err`}>{err.name} </span>}
+          {err.amount && <span id={`${id}-amount-err`}>{err.amount}</span>}
+        </p>
+      )}
       {choice && name.trim() !== '' && choice.render(extra, setPicked)}
       <button className="sec">{button}</button>
     </form>

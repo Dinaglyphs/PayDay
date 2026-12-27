@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { useApp, Money, Seg, Bar, Totals, AddForm, CategorySelect, niceDate } from '../ui'
 import { usePayday } from '../usePayday'
+import { useSettle } from '../useSettle'
+import { morph } from '../motion'
 import { Hero } from './Now'
 import { toPence, fromPence } from '../lib/money'
 import { addMonth, draftBills, guessCategory, isDecided, leftovers, templateBillFor } from '../lib/payday'
@@ -126,14 +128,15 @@ function OneBill({ p, idx, setIdx, finish }) {
   const changed = regular && !same(bill.actual, bill.budgeted)
   const every = changed && same(regular.budgeted, bill.actual)
   const due = p.dueOf(bill)
-  const decide = status => {
+  // The decided card slides away and the next one fades in (see bill-card in index.css).
+  const decide = status => morph(() => {
     p.setBill(bill.id, { status })
     if (idx + 1 < p.session.bills.length) setIdx(idx + 1); else finish()
     top()
-  }
+  })
   return (
     <>
-      <div className="card stack s10" style={{ padding: '20px 22px' }}>
+      <div className="card stack s10" style={{ padding: '20px 22px', viewTransitionName: 'bill-card' }}>
         <div className="line small"><span className="strong acc">{regular ? bill.category : 'One-off'}</span><span className="mute">{due ? `Due ${niceDate(due)}` : STATUS[bill.status]}</span></div>
         <h2 style={{ fontSize: 26, fontWeight: 600, overflowWrap: 'anywhere' }}>{bill.name}</h2>
         <span className="mute small">Amount this payday (tap to change)</span>
@@ -219,11 +222,12 @@ function DebtStep({ p }) {
 function Done({ p, change }) {
   const { fmt, go } = useApp()
   const [closing, setClosing] = useState(false)
+  const settle = useSettle(closing)
   const s = p.summary
   const open = p.session.bills.filter(b => !isDecided(b)).length
   const unpaid = leftovers(p.session).length
   return (
-    <div className="stack">
+    <div className="stack" {...settle}>
       <h2 className="big">{open ? `${open} ${open === 1 ? 'bill' : 'bills'} still undecided` : 'Payday planned'}</h2>
       <Hero p={p} />
       <Totals rows={[
@@ -261,9 +265,11 @@ export default function Payday() {
   const finish = () => { setAt(null); p.setFlow({ step: p.template.debts.length ? 'debts' : 'done' }); top() }
   const label = { income: 'Income', plan: 'Plan', bills: showAll ? `${n} ${n === 1 ? 'bill' : 'bills'}` : `Bill ${idx + 1} of ${n}`, debts: 'Debts', done: 'Finished' }[p.step]
   const pos = { income: 0, plan: 1, bills: 2 + idx, debts: 2 + n, done: 3 + n }[p.step]
+  // A new step or a new bill: the buttons now under the finger wait a moment before they count.
+  const settle = useSettle(`${p.session?.id}:${p.step}:${p.step === 'bills' ? (showAll ? 'all' : bills[idx]?.id) : ''}`)
 
   return (
-    <div className="stack">
+    <div className="stack" {...settle}>
       <div className="stack s8">
         <div className="line small mute"><span>{niceDate(p.session?.date || p.today)}</span><span>{label}</span></div>
         <Bar thin value={pos / (n + 3) * 100} />

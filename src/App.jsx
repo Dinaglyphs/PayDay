@@ -111,10 +111,15 @@ export default function App() {
   const setPrefs = useCallback(p => update(d => ({ preferences: { ...d.preferences, ...p } })), [update])
 
   const timer = useRef()
-  const say = useCallback((text, undo) => {
-    clearTimeout(timer.current); setToast({ text, undo })
-    timer.current = setTimeout(() => setToast(null), undo ? 6000 : 3000)
-  }, [])
+  // A toast with Undo stays 6 seconds, and doesn't count down while the pointer or keyboard is on it.
+  const hide = useCallback(ms => { clearTimeout(timer.current); timer.current = setTimeout(() => setToast(null), ms) }, [])
+  const say = useCallback((text, undo) => { setToast({ text, undo }); hide(undo ? 6000 : 3000) }, [hide])
+  const hold = () => clearTimeout(timer.current)
+  const resume = e => {
+    const t = e.currentTarget
+    const still = t.contains(e.relatedTarget) || (e.type === 'mouseleave' ? t.contains(document.activeElement) : t.matches(':hover'))
+    if (!still) hide(toast?.undo ? 6000 : 3000)
+  }
 
   const dark = data?.preferences.theme === 'dark'
   useEffect(() => { document.documentElement.classList.toggle('dark', dark) }, [dark])
@@ -154,7 +159,7 @@ export default function App() {
   const app = { data, prefs: data.preferences, update, setPrefs, say, user, signOut, ...money, ...route }
   const toastBox = (
     <div role="status">
-      {toast && <div className="toast"><span>{toast.text}</span>{toast.undo && <button onClick={() => { toast.undo(); setToast(null) }}>Undo</button>}</div>}
+      {toast && <div className="toast" onMouseEnter={hold} onMouseLeave={resume} onFocus={hold} onBlur={resume}><span>{toast.text}</span>{toast.undo && <button onClick={() => { toast.undo(); setToast(null) }}>Undo</button>}</div>}
     </div>
   )
   if (!data.template) return <AppContext.Provider value={app}><Setup />{toastBox}</AppContext.Provider>
