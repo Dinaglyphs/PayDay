@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useApp, Money, Seg, Bar, Totals, AddForm, CategorySelect, niceDate } from '../ui'
 import { usePayday } from '../usePayday'
 import { useSettle } from '../useSettle'
+import { morph } from '../motion'
 import { Hero } from './Now'
 import { toPence, fromPence } from '../lib/money'
 import { addMonth, draftBills, guessCategory, isDecided, leftovers, templateBillFor } from '../lib/payday'
@@ -127,14 +128,15 @@ function OneBill({ p, idx, setIdx, finish }) {
   const changed = regular && !same(bill.actual, bill.budgeted)
   const every = changed && same(regular.budgeted, bill.actual)
   const due = p.dueOf(bill)
-  const decide = status => {
+  // The decided card slides away and the next one fades in (see bill-card in index.css).
+  const decide = status => morph(() => {
     p.setBill(bill.id, { status })
     if (idx + 1 < p.session.bills.length) setIdx(idx + 1); else finish()
     top()
-  }
+  })
   return (
     <>
-      <div className="card stack s10" style={{ padding: '20px 22px' }}>
+      <div className="card stack s10" style={{ padding: '20px 22px', viewTransitionName: 'bill-card' }}>
         <div className="line small"><span className="strong acc">{regular ? bill.category : 'One-off'}</span><span className="mute">{due ? `Due ${niceDate(due)}` : STATUS[bill.status]}</span></div>
         <h2 style={{ fontSize: 26, fontWeight: 600, overflowWrap: 'anywhere' }}>{bill.name}</h2>
         <span className="mute small">Amount this payday (tap to change)</span>
