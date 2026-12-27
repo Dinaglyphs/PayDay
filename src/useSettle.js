@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 
-/** Longer than a double tap (usually under 300ms), shorter than anyone needs to read a new bill. */
-export const SETTLE_MS = 400
+/** Covers a double tap (Android allows 300ms) and a slow double-click (Windows allows 500ms by default). */
+export const SETTLE_MS = 500
 
 /**
  * When what's on screen changes (a new bill, a new step), the buttons now in
