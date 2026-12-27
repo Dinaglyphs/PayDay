@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useApp, niceDate } from '../ui'
 import { usePayday } from '../usePayday'
+import { useSettle } from '../useSettle'
 import { priceRises } from '../lib/payday'
 import { cycleSummary } from '../lib/money'
 
@@ -63,6 +64,9 @@ function NothingOpen({ last }) {
 export default function Now() {
   const { fmt, go, say } = useApp()
   const p = usePayday()
+  const rows = p.session ? [...p.session.bills.map(b => b.id + b.status), ...p.debts.map(d => d.debt.id + d.planned)].join() : ''
+  // When a row goes, the next one moves up under the finger, so it waits a moment before it counts.
+  const settle = useSettle(rows)
   if (!p.session) return <NothingOpen last={p.cycles[0]} />
 
   const toPay = [
@@ -94,7 +98,7 @@ export default function Now() {
         </div>
       )}
       <PriceRise p={p} />
-      <section className="tight">
+      <section className="tight" {...settle}>
         <h2 className="label">Still to pay</h2>
         {toPay.map(x => (
           <div className="item" key={x.id}>

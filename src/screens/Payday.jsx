@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useApp, Money, Seg, Bar, Totals, AddForm, CategorySelect, niceDate } from '../ui'
 import { usePayday } from '../usePayday'
+import { useSettle } from '../useSettle'
 import { Hero } from './Now'
 import { toPence, fromPence } from '../lib/money'
 import { addMonth, draftBills, guessCategory, isDecided, leftovers, templateBillFor } from '../lib/payday'
@@ -219,11 +220,12 @@ function DebtStep({ p }) {
 function Done({ p, change }) {
   const { fmt, go } = useApp()
   const [closing, setClosing] = useState(false)
+  const settle = useSettle(closing)
   const s = p.summary
   const open = p.session.bills.filter(b => !isDecided(b)).length
   const unpaid = leftovers(p.session).length
   return (
-    <div className="stack">
+    <div className="stack" {...settle}>
       <h2 className="big">{open ? `${open} ${open === 1 ? 'bill' : 'bills'} still undecided` : 'Payday planned'}</h2>
       <Hero p={p} />
       <Totals rows={[
@@ -261,9 +263,11 @@ export default function Payday() {
   const finish = () => { setAt(null); p.setFlow({ step: p.template.debts.length ? 'debts' : 'done' }); top() }
   const label = { income: 'Income', plan: 'Plan', bills: showAll ? `${n} ${n === 1 ? 'bill' : 'bills'}` : `Bill ${idx + 1} of ${n}`, debts: 'Debts', done: 'Finished' }[p.step]
   const pos = { income: 0, plan: 1, bills: 2 + idx, debts: 2 + n, done: 3 + n }[p.step]
+  // A new step or a new bill: the buttons now under the finger wait a moment before they count.
+  const settle = useSettle(`${p.session?.id}:${p.step}:${p.step === 'bills' ? (showAll ? 'all' : bills[idx]?.id) : ''}`)
 
   return (
-    <div className="stack">
+    <div className="stack" {...settle}>
       <div className="stack s8">
         <div className="line small mute"><span>{niceDate(p.session?.date || p.today)}</span><span>{label}</span></div>
         <Bar thin value={pos / (n + 3) * 100} />
