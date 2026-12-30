@@ -245,4 +245,4 @@ Vibecoded by **Opeyemi Daniel Abatan** · [@dinaglyphs](https://github.com/dinag
 
 ---
 
-*Copyright © 2026 Opeyemi Daniel Abatan. All rights reserved.*
+*Copyright © 2026 Opeyemi Daniel Abatan. Released under the [MIT Licence](LICENSE).*
