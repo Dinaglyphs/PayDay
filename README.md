@@ -245,4 +245,10 @@ Vibecoded by **Opeyemi Daniel Abatan** · [@dinaglyphs](https://github.com/dinag
 
 ---
 
-*Copyright © 2026 Opeyemi Daniel Abatan. Released under the [MIT Licence](LICENSE).*
+## Licence
+
+PayDay's code is released under the [MIT Licence](LICENSE). This replaces the "all rights reserved" notice attached to release v1.0.0. The Dinaglyphs name and logo are not covered by the licence.
+
+---
+
+*Copyright © 2026 Opeyemi Daniel Abatan.*
